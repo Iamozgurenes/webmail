@@ -4,6 +4,10 @@ import {
   isPublicHttpUrl,
   type PublicFetchResponse,
 } from '@/lib/security/url-guard';
+import { forwardedClientHeaders } from '@/lib/auth/client-address';
+import { observeUpstream } from '@/lib/metrics/upstream';
+import { desktopRedirectRefused } from '@/lib/desktop/server-redirect';
+import { serverSideJmapUrl } from '@/lib/stalwart/internal-url';
 
 const VERIFY_TIMEOUT_MS = 10000;
 const MAX_REDIRECTS = 3;
@@ -149,7 +153,7 @@ export function assertBasicAuthMatchesUsername(authHeader: string, claimedUserna
 
 export interface VerifiedJmapSession {
   apiUrl: string;
-  /** Canonical login name the server reports for the credential (RFC 8620 §2). */
+  /** Canonical login name the server reports for the credential (RFC 8620 Â§2). */
   username?: string;
   primaryAccounts?: Record<string, string>;
   accounts: Record<string, unknown>;
@@ -157,6 +161,17 @@ export interface VerifiedJmapSession {
 
 export interface VerifyJmapAuthOptions {
   trusted?: boolean;
+  /**
+   * Address of the client whose credential is checked, forwarded upstream as
+   * `X-Forwarded-For` so a mail server that trusts this host counts a wrong
+   * password against that client rather than against the webmail.
+   */
+  clientIp?: string;
+  /**
+   * More headers for the session request, for a trusted server only: the
+   * login grant of an extra-only server (lib/auth/extra-account.ts).
+   */
+  extraHeaders?: Record<string, string>;
 }
 
 /**
@@ -182,18 +197,17 @@ function usernamesEqual(a: string, b: string): boolean {
  * Does the claimed login name denote the server-reported one? Stalwart
  * canonicalizes the login it echoes in `Session.username` (`UserA@x` and the
  * bare local part `usera` both come back as `usera@x`), so besides a
- * case-insensitive match we accept a bare local part on either side.
+ * case-insensitive match we accept a bare local part as the claim. Not the
+ * other way round: a bare `Session.username` names no domain, so `info`
+ * would vouch for `info@` any domain, another account's login among them.
+ * Such a claim has to be one of the account's identities instead.
  */
 export function usernameMatchesSession(claimed: string, sessionUsername: string | undefined): boolean {
   if (!sessionUsername) return false;
   if (usernamesEqual(claimed, sessionUsername)) return true;
-  const claimedAt = claimed.indexOf('@');
   const sessionAt = sessionUsername.indexOf('@');
-  if (claimedAt < 0 && sessionAt > 0) {
+  if (!claimed.includes('@') && sessionAt > 0) {
     return usernamesEqual(claimed, sessionUsername.slice(0, sessionAt));
-  }
-  if (sessionAt < 0 && claimedAt > 0) {
-    return usernamesEqual(claimed.slice(0, claimedAt), sessionUsername);
   }
   return false;
 }
@@ -234,6 +248,41 @@ export interface ResolvedJmapIdentity {
    * keyed per user (synced settings) must key on this, not on the claim.
    */
   accountName: string;
+}
+
+export interface JmapSessionIdentity {
+  /** Normalized server URL. */
+  serverUrl: string;
+  /**
+   * The addresses the session names for the credential, lowercased: its
+   * `username` and the name of its primary mail account. Shared and group
+   * accounts are left out.
+   */
+  addresses: string[];
+}
+
+/**
+ * Who `authHeader` signs in as, read from the server's JMAP session alone:
+ * for a credential that comes with no username claim, such as the mobile
+ * app's access token. One request; throws {@link JmapAuthVerificationError}
+ * like {@link verifyJmapAuth} when the server refuses it.
+ */
+export async function fetchJmapSessionIdentity(
+  serverUrl: string,
+  authHeader: string,
+  options: VerifyJmapAuthOptions = {},
+): Promise<JmapSessionIdentity> {
+  const { serverUrl: normalizedServerUrl, session } = await fetchVerifiedSession(serverUrl, authHeader, options);
+  const addresses = new Set<string>();
+  if (session.username) addresses.add(session.username);
+  const mailAccountId = session.primaryAccounts?.['urn:ietf:params:jmap:mail'];
+  const mailAccount = typeof mailAccountId === 'string' ? session.accounts[mailAccountId] : undefined;
+  const accountName = (mailAccount as { name?: unknown } | undefined)?.name;
+  if (typeof accountName === 'string') addresses.add(accountName);
+  return {
+    serverUrl: normalizedServerUrl,
+    addresses: [...addresses].map((a) => a.trim().toLowerCase()).filter(Boolean),
+  };
 }
 
 /** {@link verifyJmapIdentity}, also returning the account name to key per-user data on. */
@@ -307,18 +356,28 @@ async function fetchIdentityEmails(
     }
     const requestInit = {
       method: 'POST',
-      headers: { Authorization: authHeader, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json',
+        ...forwardedClientHeaders(options.clientIp),
+      },
       body: JSON.stringify({
-        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'],
+        // Identity methods belong to the submission capability (RFC 8621
+        // section 1.3.2); Stalwart answers unknownMethod without it (#1643).
+        using: ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission'],
         methodCalls: [['Identity/get', { accountId, ids: null }, '0']],
       }),
       signal: controller.signal,
     };
     // No redirect handling here: a redirect on the POST would downgrade it to
     // a GET and can only come from a misconfigured proxy - treat as failure.
-    const response = options.trusted
-      ? await fetch(apiUrl, { ...requestInit, redirect: 'manual' })
-      : await fetchPublicUrl(apiUrl, requestInit);
+    // Measured and traced like every call to Stalwart (lib/metrics/upstream.ts).
+    const response = await observeUpstream('stalwart', async (trace) => {
+      const init = { ...requestInit, headers: { ...requestInit.headers, ...trace } };
+      return options.trusted
+        ? await fetch(serverSideJmapUrl(apiUrl), { ...init, redirect: 'manual' })
+        : await fetchPublicUrl(apiUrl, init);
+    });
     if (!response.ok) {
       throw new JmapAuthVerificationError(
         response.status === 401 || response.status === 403
@@ -384,22 +443,36 @@ async function fetchVerifiedSession(
 
       const requestInit = {
         method: 'GET',
-        headers: { Authorization: authHeader },
+        headers: {
+          Authorization: authHeader,
+          ...forwardedClientHeaders(options.clientIp),
+          ...(options.trusted ? options.extraHeaders : undefined),
+        },
         signal: controller.signal,
       };
       // Untrusted (user-supplied) endpoints connect through the rebinding-safe
       // fetch so the address validated above is the one the socket uses.
-      // Admin-configured servers may legitimately live on private addresses.
-      response = options.trusted
-        ? await fetch(currentUrl, { ...requestInit, redirect: 'manual' })
-        : await fetchPublicUrl(currentUrl, requestInit);
+      // Admin-configured servers may legitimately live on private addresses,
+      // and may have an internal address for this server (#1294). Redirects
+      // still resolve against the public URL and are mapped again.
+      const target = currentUrl;
+      response = await observeUpstream('stalwart', async (trace) => {
+        const init = { ...requestInit, headers: { ...requestInit.headers, ...trace } };
+        return options.trusted
+          ? await fetch(serverSideJmapUrl(target), { ...init, redirect: 'manual' })
+          : await fetchPublicUrl(target, init);
+      });
 
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get('location');
         if (!location) {
           throw new JmapAuthVerificationError('Failed to verify JMAP session', 502);
         }
-        currentUrl = new URL(location, currentUrl).toString();
+        const next = new URL(location, currentUrl).toString();
+        if (desktopRedirectRefused(currentUrl, next, options.trusted === true)) {
+          throw new JmapAuthVerificationError('The mail server redirected to a server that has not been approved', 502);
+        }
+        currentUrl = next;
         continue;
       }
       break;

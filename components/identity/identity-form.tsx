@@ -1,37 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { Identity, EmailAddress } from '@/lib/jmap/types';
 import { sanitizeSignatureHtml, sanitizeSignatureHtmlForDisplay } from '@/lib/email-sanitization';
 import { getEmailValidationError, validateEmailList } from '@/lib/validation';
-
-// Stalwarts JMAP Identity/set caps signature fields at 2047 UTF-8 bytes
-const SIGNATURE_MAX_BYTES = 2047;
-const utf8Encoder = new TextEncoder();
-
-function utf8ByteLength(s: string): number {
-  return utf8Encoder.encode(s).length;
-}
-
-function truncateToUtf8Bytes(s: string, maxBytes: number): string {
-  if (utf8ByteLength(s) <= maxBytes) return s;
-  let lo = 0;
-  let hi = s.length;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >>> 1;
-    if (utf8ByteLength(s.slice(0, mid)) <= maxBytes) lo = mid;
-    else hi = mid - 1;
-  }
-  // Don't split a surrogate pair: if we landed right after a high surrogate, back off one code unit.
-  if (lo > 0) {
-    const prev = s.charCodeAt(lo - 1);
-    if (prev >= 0xD800 && prev <= 0xDBFF) lo -= 1;
-  }
-  return s.slice(0, lo);
-}
+import { getPlainTextSignature } from '@/lib/signature-utils';
+import { useOrgSignatureSetup } from '@/hooks/use-org-signature';
+import { OrgLockedNote } from '@/components/settings/org-locked-note';
+import { toUnicodeEmail } from '@/lib/idn';
+import { useSettingsStore } from '@/stores/settings-store';
+import { SignatureEditor, SIGNATURE_MAX_BYTES, signatureBytes } from './signature-editor';
 
 interface IdentityFormData {
   name: string;
@@ -46,13 +27,23 @@ interface IdentityFormProps {
   identity?: Identity;
   onSave: (data: IdentityFormData) => Promise<void>;
   onCancel: () => void;
+  /** Told whenever the form starts or stops holding unsaved input. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /**
+   * The address whose signature this one uses (#1190): shown read-only,
+   * since it is edited there and copied here.
+   */
+  signatureFrom?: Identity | null;
 }
 
-export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) {
+export function IdentityForm({ identity, onSave, onCancel, onDirtyChange, signatureFrom }: IdentityFormProps) {
   const t = useTranslations('identities.form');
   const tValidation = useTranslations('identities.validation_errors');
-  const tDisplay = useTranslations('identities.display');
+  const tOrg = useTranslations('org_signature');
+  const tName = useTranslations('uxs2_ident.your_name');
   const isEditing = !!identity;
+  // Composing > Plain text only: the signature is plain text too.
+  const plainTextMode = useSettingsStore((s) => s.plainTextMode);
 
   const [formData, setFormData] = useState<IdentityFormData>({
     name: identity?.name || '',
@@ -73,6 +64,26 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  // The admin's `signature` restriction: locked shows the signature this
+  // address sends with, read-only; hidden shows no signature editor.
+  const org = useOrgSignatureSetup({ name: formData.name, email: formData.email || identity?.email || '' });
+  const signatureHidden = org.restriction.hidden;
+  const signatureLocked = org.restriction.locked && !signatureHidden;
+  const signatureShared = !!signatureFrom && !signatureHidden && !signatureLocked;
+  const signatureEditable = !signatureHidden && !signatureLocked && !signatureShared;
+
+  const dirty =
+    formData.name !== (identity?.name || '') ||
+    formData.email !== (identity?.email || '') ||
+    (formData.textSignature || '') !== (identity?.textSignature || '') ||
+    (formData.htmlSignature || '') !== (identity?.htmlSignature || '') ||
+    replyToInput !== (identity?.replyTo?.map(a => a.email).join(', ') || '') ||
+    bccInput !== (identity?.bcc?.map(a => a.email).join(', ') || '');
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
   const parseEmailList = (input: string): EmailAddress[] | undefined => {
     if (!input.trim()) return undefined;
 
@@ -83,9 +94,8 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.name.trim()) {
-      newErrors.name = t('name_required');
-    }
+    // The display name may be empty (RFC 8621 §6, default ""): the From line
+    // then carries only the address.
 
     // Use secure email validation
     const emailError = getEmailValidationError(formData.email);
@@ -109,6 +119,11 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
       }
     }
 
+    // Too long for the server: the field says so under it; nothing is cut off.
+    if (signatureEditable && signatureBytes(formData.htmlSignature ?? '', formData.textSignature ?? '', plainTextMode) > SIGNATURE_MAX_BYTES) {
+      newErrors.signature = 'too_long';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -127,11 +142,17 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
       const trimmedHtml = formData.htmlSignature?.trim() ?? '';
       const sanitizedData: IdentityFormData = {
         ...formData,
+        name: formData.name.trim() ? formData.name : '',
         textSignature: trimmedText ? formData.textSignature : null,
         htmlSignature: trimmedHtml ? sanitizeSignatureHtml(formData.htmlSignature!) : null,
         replyTo: parseEmailList(replyToInput) ?? null,
         bcc: parseEmailList(bccInput) ?? null,
       };
+      // A locked or hidden signature leaves the identity's own as it is.
+      if (!signatureEditable) {
+        delete sanitizedData.textSignature;
+        delete sanitizedData.htmlSignature;
+      }
 
       await onSave(sanitizedData);
     } finally {
@@ -143,8 +164,9 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
     <form onSubmit={handleSubmit} className="space-y-4">
       {/* Name */}
       <div>
+        {/* "Your name", like the Account page: the one name recipients see. */}
         <label htmlFor="identity-name" className="block text-sm font-medium mb-1">
-          {t('name_label')} <span className="text-destructive">*</span>
+          {tName('label')}
         </label>
         <Input
           id="identity-name"
@@ -152,12 +174,12 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
           maxLength={256}
           value={formData.name}
           onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-          placeholder={t('name_placeholder')}
           disabled={isSubmitting}
           className={errors.name ? 'border-destructive' : ''}
-          aria-describedby={errors.name ? 'name-error' : undefined}
+          aria-describedby={errors.name ? 'name-error' : 'identity-name-hint'}
           aria-invalid={!!errors.name}
         />
+        <p id="identity-name-hint" className="text-xs text-muted-foreground mt-1">{tName('description')}</p>
         {errors.name && (
           <p
             id="name-error"
@@ -266,51 +288,35 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
         )}
       </div>
 
-      {/* Text Signature */}
-      <div>
-        <label htmlFor="identity-text-sig" className="block text-sm font-medium mb-1">
-          {t('text_signature_label')}
-        </label>
-        <textarea
-          id="identity-text-sig"
-          value={formData.textSignature ?? ''}
-          onChange={(e) => setFormData({ ...formData, textSignature: truncateToUtf8Bytes(e.target.value, SIGNATURE_MAX_BYTES) })}
-          rows={3}
-          disabled={isSubmitting}
-          aria-label={t('text_signature_label')}
-          aria-describedby="identity-text-sig-counter"
-          className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground transition-all duration-200 placeholder:text-muted-foreground hover:border-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50"
+      {signatureLocked && (
+        <LockedSignature
+          html={org.signature ? org.signature.html : formData.htmlSignature ?? ''}
+          text={org.signature ? org.signature.text : formData.textSignature ?? ''}
         />
-        <SignatureByteCounter id="identity-text-sig-counter" value={formData.textSignature || ''} />
-      </div>
+      )}
 
-      {/* HTML Signature */}
-      <div>
-        <label htmlFor="identity-html-sig" className="block text-sm font-medium mb-1">
-          {t('html_signature_label')}
-        </label>
-        <textarea
-          id="identity-html-sig"
-          value={formData.htmlSignature ?? ''}
-          onChange={(e) => setFormData({ ...formData, htmlSignature: truncateToUtf8Bytes(e.target.value, SIGNATURE_MAX_BYTES) })}
-          rows={5}
-          disabled={isSubmitting}
-          aria-label={t('html_signature_label')}
-          aria-describedby="identity-html-sig-counter"
-          className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground font-mono transition-all duration-200 placeholder:text-muted-foreground hover:border-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-ring disabled:cursor-not-allowed disabled:opacity-50"
+      {signatureShared && signatureFrom && (
+        <LockedSignature
+          html={signatureFrom.htmlSignature ?? ''}
+          text={signatureFrom.textSignature ?? ''}
+          note={<SharedSignatureNote source={signatureFrom} />}
         />
-        <SignatureByteCounter id="identity-html-sig-counter" value={formData.htmlSignature || ''} />
-        {formData.htmlSignature && (
-          <div className="mt-2 p-2 border rounded bg-muted">
-            <div className="text-xs text-muted-foreground mb-1">{tDisplay('preview')}</div>
-            <div
-              dangerouslySetInnerHTML={{
-                __html: sanitizeSignatureHtmlForDisplay(formData.htmlSignature)
-              }}
-            />
-          </div>
-        )}
-      </div>
+      )}
+
+      {signatureEditable && (
+        <SignatureEditor
+          html={formData.htmlSignature ?? ''}
+          text={formData.textSignature ?? ''}
+          plainOnly={plainTextMode}
+          disabled={isSubmitting}
+          onChange={(next) => setFormData({ ...formData, ...next })}
+          note={org.signature ? (
+            <p className="text-xs text-muted-foreground mt-1" data-testid="identity-org-signature-default">
+              {tOrg('identity_default')}
+            </p>
+          ) : null}
+        />
+      )}
 
       {/* Actions */}
       <div className="flex justify-end gap-2 pt-4">
@@ -334,25 +340,38 @@ export function IdentityForm({ identity, onSave, onCancel }: IdentityFormProps) 
   );
 }
 
-function SignatureByteCounter({ id, value }: { id: string; value: string }) {
-  const t = useTranslations('identities.form');
-  const bytes = utf8ByteLength(value);
-  const atLimit = bytes >= SIGNATURE_MAX_BYTES;
-  const nearLimit = !atLimit && bytes >= Math.floor(SIGNATURE_MAX_BYTES * 0.9);
-  const tone = atLimit
-    ? 'text-destructive'
-    : nearLimit
-      ? 'text-amber-600 dark:text-amber-400'
-      : 'text-muted-foreground';
+/** Says whose signature an address uses (#1190), where to edit it. */
+export function SharedSignatureNote({ source }: { source: Pick<Identity, 'name' | 'email'> }) {
+  const t = useTranslations('uxs2_ident.signatures');
+  const address = source.name ? `${source.name} <${toUnicodeEmail(source.email)}>` : toUnicodeEmail(source.email);
   return (
-    <p
-      id={id}
-      className={`text-xs mt-1 tabular-nums ${tone}`}
-      role="status"
-      aria-live="polite"
-    >
-      {t('signature_byte_counter', { bytes, max: SIGNATURE_MAX_BYTES })}
-      {atLimit && <span className="ms-1">{t('signature_byte_limit_reached')}</span>}
+    <p className="text-xs text-muted-foreground mt-1 wrap-anywhere" data-testid="shared-signature-note">
+      {t('shared_note', { address })}
     </p>
+  );
+}
+
+/**
+ * The signature an address sends with when the admin locked signatures,
+ * read-only; `note` says why it can't be edited here (the admin's lock by default).
+ */
+export function LockedSignature({ html, text, note }: { html: string; text: string; note?: React.ReactNode }) {
+  const t = useTranslations('org_signature');
+  const preview = html.trim() ? sanitizeSignatureHtmlForDisplay(html) : '';
+  const plain = preview ? '' : getPlainTextSignature({ textSignature: text, htmlSignature: html });
+  return (
+    <div data-testid="identity-locked-signature">
+      <span className="block text-sm font-medium mb-1">{t('identity_signature_label')}</span>
+      <div className="p-2 border rounded bg-muted text-sm break-words min-w-0">
+        {preview ? (
+          <div dangerouslySetInnerHTML={{ __html: preview }} />
+        ) : plain ? (
+          <div className="whitespace-pre-wrap">{plain}</div>
+        ) : (
+          <div className="text-muted-foreground">{t('identity_no_signature')}</div>
+        )}
+      </div>
+      {note ?? <OrgLockedNote className="mt-1" />}
+    </div>
   );
 }

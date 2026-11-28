@@ -13,6 +13,8 @@ import { useFilterStore } from '@/stores/filter-store';
 import { useIdentityStore } from '@/stores/identity-store';
 import { useVacationStore } from '@/stores/vacation-store';
 import { useFileStore } from '@/stores/file-store';
+import { useTaskStore } from '@/stores/task-store';
+import type { CalendarTask } from '@/lib/jmap/types';
 import { DEFAULT_SEARCH_FILTERS } from '@/lib/jmap/search-utils';
 import { makeEmail, makeMailbox } from './helpers/factories';
 
@@ -91,10 +93,21 @@ describe('snapshotAccount / restoreAccount', () => {
 });
 
 describe('clearAllStores', () => {
+  it('forgets the outgoing account\'s tasks', () => {
+    useTaskStore.setState({ tasks: [{ id: 't1' } as CalendarTask], selectedTaskId: 't1', error: 'x' });
+
+    clearAllStores();
+
+    const s = useTaskStore.getState();
+    expect(s.tasks).toEqual([]);
+    expect(s.selectedTaskId).toBeNull();
+    expect(s.error).toBeNull();
+  });
+
   it('resets the email store to fresh empty collections', () => {
     useEmailStore.setState({
       emails: [makeEmail({ id: 'x' })],
-      selectedEmailIds: new Set(['x']),
+      selectedEmailKeys: new Set(['x']),
       searchQuery: 'q',
       tagCounts: { a: { total: 1, unread: 0 } },
       threadEmailsCache: new Map([['t', []]]),
@@ -105,7 +118,7 @@ describe('clearAllStores', () => {
     const s = useEmailStore.getState();
     expect(s.emails).toEqual([]);
     expect(s.searchQuery).toBe('');
-    expect(s.selectedEmailIds.size).toBe(0);
+    expect(s.selectedEmailKeys.size).toBe(0);
     expect(s.threadEmailsCache.size).toBe(0);
     expect(s.tagCounts).toEqual({});
     expect(s.searchFilters).toEqual(DEFAULT_SEARCH_FILTERS);
@@ -136,6 +149,19 @@ describe('clearAllStores', () => {
     expect(f.currentPath).toBe('/');
     expect(f.pathStack).toEqual([{ id: null, name: '' }]);
     expect(f.supportsFiles).toBeNull();
+  });
+
+  it('forgets the team notes and the team filter of the outgoing login', async () => {
+    const { useTeamMailboxStore } = await import('@/stores/team-mailbox-store');
+    const { useTeamListFilter, toggleTeamListFilter } = await import('@/lib/team-mailboxes/list-filter');
+    useTeamMailboxStore.setState({ teams: { 'A|g': { notes: { n1: { text: 'secret' } } } as never }, seen: { A: {} } });
+    toggleTeamListFilter('A|g', 'mine');
+
+    clearAllStores();
+
+    expect(useTeamMailboxStore.getState().teams).toEqual({});
+    expect(useTeamMailboxStore.getState().seen).toEqual({});
+    expect(useTeamListFilter.getState().active).toBeNull();
   });
 });
 

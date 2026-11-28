@@ -22,7 +22,8 @@ vi.mock('next/server', () => ({
 }));
 
 vi.mock('@/lib/logger', () => ({
-  logger: { debug: vi.fn() },
+  configureLogger: vi.fn(),
+  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
 // Env vars these tests drive. Stubbed to undefined before each test so the
@@ -35,7 +36,9 @@ const MANAGED_ENV = [
   'LEGACY_PROXY_COOKIE_AUTH',
   'FAVICON_URL', 'APP_LOGO_LIGHT_URL', 'APP_LOGO_DARK_URL', 'LOGIN_COMPANY_NAME',
   'LOGIN_IMPRINT_URL', 'LOGIN_PRIVACY_POLICY_URL', 'LOGIN_WEBSITE_URL', 'DOMAIN_BRANDING',
-  'JMAP_SERVERS', 'JMAP_SERVER_AUTO_PICK_BY_DOMAIN', 'SOURCE_CODE_URL',
+  'JMAP_SERVERS', 'JMAP_SERVER_AUTO_PICK_BY_DOMAIN', 'SOURCE_CODE_URL', 'LOGIN_SHOW_REMEMBER_ME', 'BROWSER_SESSION_SIGN_IN',
+  'ACCESSIBILITY_STATEMENT_URL', 'ACCESSIBILITY_FEEDBACK_URL', 'HELP_URL', 'EASY_READ_URL', 'SIGN_LANGUAGE_URL',
+  'LOGIN_USERNAME_PLACEHOLDER', 'TRUSTED_AUTHSERV_IDS', 'LOGIN_FORGOT_PASSWORD_URL',
 ] as const;
 
 describe('config API route', () => {
@@ -120,6 +123,12 @@ describe('config API route', () => {
     expect((await getConfig()).jmapServers[0].domains).toEqual(['acme.example']);
   });
 
+  it('hands the trusted mail servers to the browser as a list of hostnames', async () => {
+    expect((await getConfig()).trustedAuthservIds).toEqual([]);
+    vi.stubEnv('TRUSTED_AUTHSERV_IDS', ' MX.Google.com., gateway.example.com,*.example.net mx.google.com');
+    expect((await getConfig()).trustedAuthservIds).toEqual(['mx.google.com', 'gateway.example.com']);
+  });
+
   it('should use runtime env vars over defaults', async () => {
     vi.stubEnv('APP_NAME', 'My Mail');
     vi.stubEnv('JMAP_SERVER_URL', 'https://mail.example.com');
@@ -163,6 +172,24 @@ describe('config API route', () => {
     expect(config.loginWebsiteUrl).toBe('https://acme.com');
   });
 
+  it('publishes the login email placeholder, empty when unset (#1423)', async () => {
+    expect((await getConfig()).loginUsernamePlaceholder).toBe('');
+
+    vi.stubEnv('LOGIN_USERNAME_PLACEHOLDER', 'max.mustermann@acme.example');
+    expect((await getConfig()).loginUsernamePlaceholder).toBe('max.mustermann@acme.example');
+  });
+
+  it('publishes the account page link, as a URL or a path, and drops other values (#1570)', async () => {
+    expect((await getConfig()).accountManagementUrl).toBe('');
+    vi.stubEnv('ACCOUNT_MANAGEMENT_URL', '/account/');
+    vi.stubEnv('ACCOUNT_MANAGEMENT_LABEL', 'Security');
+    const config = await getConfig();
+    expect(config.accountManagementUrl).toBe('/account/');
+    expect(config.accountManagementLabel).toBe('Security');
+    vi.stubEnv('ACCOUNT_MANAGEMENT_URL', 'javascript:alert(1)');
+    expect((await getConfig()).accountManagementUrl).toBe('');
+  });
+
   it('publishes the source code URL for the About card (#1161)', async () => {
     vi.stubEnv('SOURCE_CODE_URL', 'https://git.example.com/acme/webmail/tree/v1.2.3');
 
@@ -177,6 +204,41 @@ describe('config API route', () => {
       expect((await getConfig()).sourceCodeUrl).toBe('');
     },
   );
+
+  it('publishes the accessibility and help links (OP-01)', async () => {
+    vi.stubEnv('ACCESSIBILITY_STATEMENT_URL', 'https://acme.com/accessibility');
+    vi.stubEnv('ACCESSIBILITY_FEEDBACK_URL', 'barriers@acme.com');
+    vi.stubEnv('HELP_URL', 'https://acme.com/help');
+    vi.stubEnv('EASY_READ_URL', 'https://acme.com/leichte-sprache');
+    vi.stubEnv('SIGN_LANGUAGE_URL', 'javascript:alert(1)');
+
+    const config = await getConfig();
+
+    expect(config.accessibilityStatementUrl).toBe('https://acme.com/accessibility');
+    // An email address becomes a mail link; a script URL is dropped.
+    expect(config.accessibilityFeedbackUrl).toBe('mailto:barriers@acme.com');
+    expect(config.helpUrl).toBe('https://acme.com/help');
+    expect(config.easyReadUrl).toBe('https://acme.com/leichte-sprache');
+    expect(config.signLanguageUrl).toBe('');
+  });
+
+  it('serves the forgot password link only as an http(s) URL', async () => {
+    expect((await getConfig()).loginForgotPasswordUrl).toBe('');
+
+    vi.stubEnv('LOGIN_FORGOT_PASSWORD_URL', 'https://account.acme.com/forgot');
+    expect((await getConfig()).loginForgotPasswordUrl).toBe('https://account.acme.com/forgot');
+
+    vi.stubEnv('LOGIN_FORGOT_PASSWORD_URL', 'javascript:alert(1)');
+    expect((await getConfig()).loginForgotPasswordUrl).toBe('');
+  });
+
+  it('leaves the accessibility and help links empty when unset', async () => {
+    const config = await getConfig();
+
+    expect(config.accessibilityStatementUrl).toBe('');
+    expect(config.accessibilityFeedbackUrl).toBe('');
+    expect(config.helpUrl).toBe('');
+  });
 
   it('should handle partial login customization', async () => {
     vi.stubEnv('LOGIN_COMPANY_NAME', 'Partial Corp');
@@ -213,6 +275,25 @@ describe('config API route', () => {
 
     expect(config.legacyProxyCookieAuth).toBe(true);
     expect(config.rememberMeEnabled).toBe(true);
+  });
+
+  it('hides the remember-me box unless LOGIN_SHOW_REMEMBER_ME turns it on', async () => {
+    vi.stubEnv('SESSION_SECRET', 'test-secret');
+    expect((await getConfig()).loginShowRememberMe).toBe(false);
+
+    vi.stubEnv('LOGIN_SHOW_REMEMBER_ME', 'true');
+    expect((await getConfig()).loginShowRememberMe).toBe(true);
+  });
+
+  it('keeps unticked sign-ins until the browser closes only with BROWSER_SESSION_SIGN_IN and SESSION_SECRET', async () => {
+    expect((await getConfig()).browserSessionSignIn).toBe(false);
+
+    vi.stubEnv('BROWSER_SESSION_SIGN_IN', 'true');
+    // Nothing can seal the cookie without a secret.
+    expect((await getConfig()).browserSessionSignIn).toBe(false);
+
+    vi.stubEnv('SESSION_SECRET', 'test-secret');
+    expect((await getConfig()).browserSessionSignIn).toBe(true);
   });
 
   it('should enable settingsSync only when both SESSION_SECRET and SETTINGS_SYNC_ENABLED are set', async () => {
@@ -271,6 +352,41 @@ describe('config API route', () => {
 
       expect(config.loginCompanyName).toBe('Brand One');
       expect(config.loginWebsiteUrl).toBe('https://one.example');
+    });
+
+    it('overrides the accessibility links per domain', async () => {
+      vi.stubEnv('ACCESSIBILITY_STATEMENT_URL', 'https://default.example/accessibility');
+      vi.stubEnv('HELP_URL', 'https://default.example/help');
+      vi.stubEnv('DOMAIN_BRANDING', JSON.stringify([
+        { host: 'mail1.example.com', accessibilityStatementUrl: 'https://one.example/barrierefreiheit' },
+      ]));
+
+      const config = await getConfig({ host: 'mail1.example.com' });
+
+      expect(config.accessibilityStatementUrl).toBe('https://one.example/barrierefreiheit');
+      expect(config.helpUrl).toBe('https://default.example/help');
+    });
+
+    it('overrides the login email placeholder per domain (#1423)', async () => {
+      vi.stubEnv('LOGIN_USERNAME_PLACEHOLDER', 'name@default.example');
+      vi.stubEnv('DOMAIN_BRANDING', JSON.stringify([
+        { host: 'mail1.example.com', loginUsernamePlaceholder: 'name@one.example' },
+      ]));
+
+      expect((await getConfig({ host: 'mail1.example.com' })).loginUsernamePlaceholder).toBe('name@one.example');
+      expect((await getConfig({ host: 'other.example.com' })).loginUsernamePlaceholder).toBe('name@default.example');
+    });
+
+    it('overrides the forgot password link per domain, as an http(s) URL only', async () => {
+      vi.stubEnv('LOGIN_FORGOT_PASSWORD_URL', 'https://default.example/forgot');
+      vi.stubEnv('DOMAIN_BRANDING', JSON.stringify([
+        { host: 'mail1.example.com', loginForgotPasswordUrl: 'https://one.example/forgot' },
+        { host: 'mail2.example.com', loginForgotPasswordUrl: 'javascript:alert(1)' },
+      ]));
+
+      expect((await getConfig({ host: 'mail1.example.com' })).loginForgotPasswordUrl).toBe('https://one.example/forgot');
+      expect((await getConfig({ host: 'mail2.example.com' })).loginForgotPasswordUrl).toBe('');
+      expect((await getConfig({ host: 'other.example.com' })).loginForgotPasswordUrl).toBe('https://default.example/forgot');
     });
 
     it('falls through to the global value when the host has no entry', async () => {

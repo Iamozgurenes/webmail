@@ -105,11 +105,8 @@ describe('ruleMatches: header comparators, as Sieve reads them', () => {
     expect(ruleMatches(rule(conditions, undefined, { matchType: 'any' }), message())).toBe(true);
   });
 
-  it('skips spam for a folder rule unless it opts in, like the spam guard', () => {
-    const spam = message({ keywords: { $junk: true } });
-    expect(ruleMatches(sender('anna@acme.com'), spam)).toBe(false);
-    expect(ruleMatches(rule([{ field: 'from', comparator: 'address_is', value: 'anna@acme.com' }], undefined, { includeSpam: true }), spam)).toBe(true);
-    expect(ruleMatches(rule([{ field: 'from', comparator: 'address_is', value: 'anna@acme.com' }], [{ type: 'mark_read' }]), spam)).toBe(true);
+  it('matches a message moved out of Spam, which keeps its $junk keyword', () => {
+    expect(ruleMatches(sender('anna@acme.com'), message({ keywords: { $junk: true } }))).toBe(true);
   });
 });
 
@@ -260,6 +257,53 @@ describe('retroProperties and toRetroMessage', () => {
       'header:Subject:asText:all', 'header:Subject:all',
       'header:List-Id:asText:all', 'header:List-Id:all',
     ]);
+  });
+
+  it('reads address headers in the Addresses form, which Stalwart accepts', () => {
+    const r = rule([
+      { field: 'from', comparator: 'contains', value: 'acme.com' },
+      { field: 'header', headerName: 'Reply-To', comparator: 'contains', value: 'Anna' },
+    ]);
+    expect(retroProperties(r)).toEqual([
+      'mailboxIds', 'keywords', 'header:From:asAddresses:all', 'header:Reply-To:asAddresses:all',
+    ]);
+    const message = toRetroMessage({
+      id: 'e1',
+      'header:From:asAddresses:all': [[{ name: 'Anna', email: 'anna@acme.com' }, { name: null, email: 'b@acme.com' }]],
+      'header:Reply-To:asAddresses:all': [[{ name: 'Anna', email: 'anna@acme.com' }]],
+    });
+    expect(message.headers.from).toEqual(['Anna <anna@acme.com>, b@acme.com']);
+    expect(ruleMatches(r, message)).toBe(true);
+  });
+
+  it('reads headers without a Text form in the Raw form only, which Stalwart 1.0 accepts (#1710)', () => {
+    const rawOnly = [
+      'List-Unsubscribe', 'List-Help', 'List-Subscribe', 'List-Post', 'List-Owner', 'List-Archive',
+      'Message-ID', 'In-Reply-To', 'References', 'Date', 'Resent-Date', 'Resent-Message-ID',
+      'Return-Path', 'Received', 'list-unsubscribe',
+    ];
+    for (const name of rawOnly) {
+      const r = rule([{ field: 'header', headerName: name, comparator: 'matches', value: '*' }]);
+      expect(retroProperties(r), name).toEqual(['mailboxIds', 'keywords', `header:${name}:all`]);
+    }
+    // Headers RFC 8621 allows as text keep the decoded form.
+    for (const name of ['Subject', 'Comments', 'Keywords', 'List-Id', 'X-Spam-Flag', 'Content-Type']) {
+      const r = rule([{ field: 'header', headerName: name, comparator: 'contains', value: 'x' }]);
+      expect(retroProperties(r), name).toContain(`header:${name}:asText:all`);
+    }
+  });
+
+  it('matches a raw-only header unfolded and trimmed, like the Sieve rule', () => {
+    const r = rule([{ field: 'header', headerName: 'List-Unsubscribe', comparator: 'starts_with', value: '<https://example.net/' }]);
+    const message = toRetroMessage({
+      id: 'e1',
+      'header:List-Unsubscribe:all': ['\r\n <https://example.net/unsubscribe>, <mailto:unsubscribe@example.net>'],
+    });
+    expect(message.headers['list-unsubscribe']).toEqual(['<https://example.net/unsubscribe>, <mailto:unsubscribe@example.net>']);
+    expect(ruleMatches(r, message)).toBe(true);
+    const any = rule([{ field: 'header', headerName: 'List-Unsubscribe', comparator: 'matches', value: '*' }]);
+    expect(ruleMatches(any, message)).toBe(true);
+    expect(ruleMatches(any, toRetroMessage({ id: 'e2', 'header:List-Unsubscribe:all': [] }))).toBe(false);
   });
 
   it('falls back to the raw header where the server has no text form (Stalwart and List-Id)', () => {

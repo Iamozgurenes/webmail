@@ -31,9 +31,11 @@ const configValidators = {
   jmapServerUrl: isString,
   oauthEnabled: isBoolean,
   oauthOnly: isBoolean,
+  oauthPasswordFallbackEnabled: isBoolean,
   oauthClientId: isString,
   oauthIssuerUrl: isString,
   oauthScopes: isString,
+  oauthResource: isString,
   rememberMeEnabled: isBoolean,
   legacyProxyCookieAuth: isBoolean,
   settingsSyncEnabled: isBoolean,
@@ -49,12 +51,17 @@ const configValidators = {
   loginImprintUrl: isString,
   loginPrivacyPolicyUrl: isString,
   loginWebsiteUrl: isString,
+  loginUsernamePlaceholder: isString,
+  loginForgotPasswordUrl: isString,
   loginLogoMaxHeight: isString,
   loginLogoMaxWidth: isString,
   loginShowHeading: isBoolean,
   loginShowSubtitle: isBoolean,
   loginShowTotp: isBoolean,
   loginShowTokenLogin: isBoolean,
+  desktopBrowserSignIn: isBoolean,
+  loginShowRememberMe: isBoolean,
+  browserSessionSignIn: isBoolean,
   loginShowVersion: isBoolean,
   demoMode: isBoolean,
   autoSsoEnabled: isBoolean,
@@ -64,6 +71,28 @@ const configValidators = {
   embeddedMode: isBoolean,
   parentOrigin: isString,
   sourceCodeUrl: isString,
+  accessibilityStatementUrl: isString,
+  accessibilityFeedbackUrl: isString,
+  helpUrl: isString,
+  easyReadUrl: isString,
+  signLanguageUrl: isString,
+  accountManagementUrl: isString,
+  accountManagementLabel: isString,
+  noThirdPartyTraffic: isBoolean,
+  // Absent from servers before it existed.
+  trustedAuthservIds: (value): value is string[] | undefined => value === undefined || (Array.isArray(value) && value.every(isString)),
+  // Lite only (lib/lite-config.ts); the server's response leaves it out.
+  oauthRevokeOnSignOut: (value): value is boolean | undefined => value === undefined || typeof value === 'boolean',
+  // Server build only; absent from Lite's config and from older servers.
+  pluginFrameSubdomain: (value): value is string | undefined => value === undefined || typeof value === 'string',
+  // Absent from Lite's config and from servers before 1.20.
+  errorReporting: (value): value is ConfigData['errorReporting'] => value === undefined || (
+    isRecord(value)
+    && typeof value.dsn === 'string'
+    && typeof value.sampleRate === 'number'
+    && typeof value.environment === 'string'
+    && typeof value.collect === 'boolean'
+  ),
 } satisfies Validators<ConfigData>;
 
 /**
@@ -79,6 +108,36 @@ export function httpUrlOrEmpty(value: unknown): string {
   } catch {
     return '';
   }
+}
+
+const EMAIL_RE = /^[^\s@<>()"',;:\\/?#]+@[^\s@<>()"',;:\\/?#]+\.[^\s@<>()"',;:\\/?#]+$/;
+
+/**
+ * {@link httpUrlOrEmpty}, or a path on the page's own host (`/account/`), so
+ * one config serves every host it runs on. `//host` and backslashes, which
+ * browsers read as another host, are refused.
+ */
+export function httpUrlOrPathOrEmpty(value: unknown): string {
+  const url = httpUrlOrEmpty(value);
+  if (url || typeof value !== 'string') return url;
+  const trimmed = value.trim();
+  return /^\/(?![/\\])[^\\\s]*$/.test(trimmed) ? trimmed : '';
+}
+
+/**
+ * An absolute http(s) URL, a mailto: link, or an email address made into
+ * one; '' for anything else. For links that may point at a mailbox, such
+ * as the accessibility feedback address.
+ */
+export function httpOrMailtoOrEmpty(value: unknown): string {
+  const url = httpUrlOrEmpty(value);
+  if (url || typeof value !== 'string') return url;
+  const trimmed = value.trim();
+  if (/^mailto:/i.test(trimmed)) {
+    const address = trimmed.slice('mailto:'.length).split('?')[0];
+    return EMAIL_RE.test(address) ? trimmed : '';
+  }
+  return EMAIL_RE.test(trimmed) ? `mailto:${trimmed}` : '';
 }
 
 /** Validate the server's complete response without rewriting configured values. */

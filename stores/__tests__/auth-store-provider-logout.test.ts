@@ -162,7 +162,7 @@ describe('single-account sign-out and the identity provider', () => {
     await useAuthStore.getState().logout();
 
     expect(replaceSpy).toHaveBeenCalledWith('/en/login');
-    expect(sessionStorage.getItem('signed_out')).toBe('true');
+    expect(consumeSignedOut()).toBe(true);
   });
 
   it.each([
@@ -380,6 +380,23 @@ describe('signing out of several accounts', () => {
 
     expect(calls).toEqual(['DELETE /api/auth/session?all=true', 'DELETE /api/auth/token?all=true']);
     expect(replaceSpy).toHaveBeenCalledWith('/en/login');
+  });
+
+  it('leaves every provider session alone for a sign-out the session limits made', async () => {
+    signIn([alice, bob, carol], 'carol');
+    const { calls } = mockFetch({
+      'DELETE /api/auth/session?all=true': () => ok(),
+      'DELETE /api/auth/token?all=true': () => ok(),
+    });
+
+    await useAuthStore.getState().logoutAll({ endProviderSession: false, keepLocalData: true });
+
+    expect(calls).toEqual(['DELETE /api/auth/session?all=true', 'DELETE /api/auth/token?all=true']);
+    expect(replaceSpy).toHaveBeenCalledWith('/en/login');
+    expect(useAccountStore.getState().accounts).toHaveLength(3);
+    expect(useAccountStore.getState().accounts.every((entry) => entry.awaitingSignIn && !entry.isConnected)).toBe(true);
+    // The login page shows the form rather than signing straight back in.
+    expect(consumeSignedOut()).toBe(true);
   });
 });
 

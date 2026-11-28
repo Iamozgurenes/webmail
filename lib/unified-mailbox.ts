@@ -1,7 +1,9 @@
 import type { Email, Mailbox, UnifiedMailboxRole, CrossView } from '@/lib/jmap/types';
 import { CROSS_EXCLUDED_ROLES } from '@/lib/jmap/types';
-import type { IJMAPClient } from '@/lib/jmap/client-interface';
-import { andFilters } from '@/lib/jmap/search-utils';
+import type { IJMAPClient, SearchEmailsResult, SearchRequestOptions } from '@/lib/jmap/client-interface';
+import type { DeferredSnippetBatch } from '@/lib/search-snippet';
+import { andFilters, textConditions, textFilter } from '@/lib/jmap/search-utils';
+import { NOTE_KEYWORD } from '@/lib/team-mailboxes/hidden-folders';
 import { compareEmails, type SortLevel } from '@/lib/message-list-order';
 
 export interface UnifiedAccountClient {
@@ -43,6 +45,8 @@ export interface UnifiedFetchResult {
   total: number;
   hasMore: boolean;
   errors: Map<string, string>; // accountId -> error message
+  /** Deferred search snippets per account (see SearchRequestOptions.deferSnippets). */
+  snippets?: Promise<DeferredSnippetBatch[]>;
 }
 
 export interface UnifiedMailboxCounts {
@@ -62,13 +66,25 @@ const ALL_UNIFIED_ROLES: UnifiedMailboxRole[] = [
  * match, or undefined if none of the account's known folders contain it.
  */
 export function resolveSourceFolderName(email: Email, mailboxes: Mailbox[]): string | undefined {
+  return sourceMailboxOf(email, mailboxes)?.name;
+}
+
+/**
+ * The role of that folder, so the list can name it the way the sidebar does
+ * (localizeMailboxName): "Sent", not the server's "Sent Items".
+ */
+export function resolveSourceFolderRole(email: Email, mailboxes: Mailbox[]): string | undefined {
+  return sourceMailboxOf(email, mailboxes)?.role ?? undefined;
+}
+
+function sourceMailboxOf(email: Email, mailboxes: Mailbox[]): Mailbox | undefined {
   for (const m of mailboxes) {
     // All fetch paths now namespace shared emails' mailboxIds to the store id
     // (`${ownerId}:${origId}`), so matching `m.id` works for own and shared
     // alike. The `originalId` check stays as a defensive fallback for any email
     // that still carries a bare owner id. (#281 V3)
-    if (email.mailboxIds?.[m.id]) return m.name;
-    if (m.originalId && email.mailboxIds?.[m.originalId]) return m.name;
+    if (email.mailboxIds?.[m.id]) return m;
+    if (m.originalId && email.mailboxIds?.[m.originalId]) return m;
   }
   return undefined;
 }
@@ -83,6 +99,54 @@ export function findMailboxByRole(
   return mailboxes.find((m) => m.role === role);
 }
 
+/** The ids of the folders a unified role's row counts, one per account that has one. */
+export function unifiedRoleMailboxIds(
+  accounts: readonly Pick<UnifiedAccountClient, 'mailboxes'>[],
+  role: UnifiedMailboxRole,
+): string[] {
+  return accounts.flatMap((account) => findMailboxByRole(account.mailboxes, role)?.id ?? []);
+}
+
+/**
+ * The folders "Empty trash (all accounts)" empties for `role`: each of the
+ * user's own logins' folder, and a group or delegated account's folder when
+ * the user may delete from it (mayRemoveItems). A shared folder in a login's
+ * own list is left to that account's own entry. `kept` are the shared
+ * accounts with such a folder that the user may not delete from. (#1738)
+ */
+export function unifiedEmptyTargets(
+  accounts: UnifiedAccountClient[],
+  role: UnifiedMailboxRole,
+): { targets: { account: UnifiedAccountClient; mailbox: Mailbox }[]; kept: UnifiedAccountClient[] } {
+  const targets: { account: UnifiedAccountClient; mailbox: Mailbox }[] = [];
+  const kept: UnifiedAccountClient[] = [];
+  for (const account of accounts) {
+    const mailbox = account.isShared
+      ? findMailboxByRole(account.mailboxes, role)
+      : account.mailboxes.find((m) => m.role === role && !m.isShared);
+    if (!mailbox) continue;
+    if (account.isShared && mailbox.myRights?.mayRemoveItems !== true) kept.push(account);
+    else targets.push({ account, mailbox });
+  }
+  return { targets, kept };
+}
+
+/**
+ * What the "Empty trash (all accounts)" dialog says: how many messages go,
+ * and which shared accounts it empties and which it keeps.
+ */
+export function unifiedEmptySummary(
+  accounts: UnifiedAccountClient[],
+  role: UnifiedMailboxRole,
+): { count: number; shared: string[]; kept: string[] } {
+  const { targets, kept } = unifiedEmptyTargets(accounts, role);
+  return {
+    count: targets.reduce((sum, { mailbox }) => sum + (mailbox.totalEmails ?? 0), 0),
+    shared: targets.filter(({ account }) => account.isShared).map(({ account }) => account.accountLabel),
+    kept: kept.map((account) => account.accountLabel),
+  };
+}
+
 /** The id a JMAP request names this entry's mailbox by (the owner's raw id for shared entries). */
 export function jmapMailboxIdOf(account: UnifiedAccountClient, mailbox: Mailbox): string {
   return account.isShared ? (mailbox.originalId ?? mailbox.id) : mailbox.id;
@@ -95,6 +159,27 @@ export function jmapMailboxIdOf(account: UnifiedAccountClient, mailbox: Mailbox)
 export function trashAndJunkExclusion(account: UnifiedAccountClient): Record<string, unknown> | null {
   const ids = trashAndJunkIds(account);
   return ids.length > 0 ? { inMailboxOtherThan: ids } : null;
+}
+
+/**
+ * A query without a folder (search, tag views, "All mail" search, global
+ * search) for this account: `filter` AND never a team note
+ * (lib/team-mailboxes/hidden-folders.ts), AND not in Trash or Junk when
+ * asked (the search panel's default scope). The notes are always left out:
+ * their folder is never listed, so nothing a user picks can include it.
+ * One `inMailboxOtherThan` carries both the hidden folders and Trash/Junk.
+ */
+export function withFolderlessExclusion(
+  filter: Record<string, unknown>,
+  account: UnifiedAccountClient,
+  excludeTrashAndJunk: boolean,
+): Record<string, unknown> {
+  const out = andFilters(filter, { notKeyword: NOTE_KEYWORD });
+  const ids = [
+    ...(account.client.hiddenMailboxIds?.(account.jmapAccountId) ?? []),
+    ...(excludeTrashAndJunk ? trashAndJunkIds(account) : []),
+  ];
+  return ids.length > 0 ? andFilters(out, { inMailboxOtherThan: ids }) : out;
 }
 
 /** The JMAP ids of an account's Trash and Junk folders (those it has). */
@@ -192,6 +277,7 @@ export async function fetchUnifiedEmails(
       sourceClientAccountId: account.clientAccountId,
       sourceAccountId: account.jmapAccountId,
       sourceFolder: resolveSourceFolderName(email, account.mailboxes),
+      sourceFolderRole: resolveSourceFolderRole(email, account.mailboxes),
     }));
 
     mergedEmails = mergedEmails.concat(decorated);
@@ -258,7 +344,7 @@ export async function advancedSearchUnifiedEmails(
  * namespaced (`${ownerId}:${origId}`) so we must use `originalId` and pass the
  * owner's accountId through the request.
  */
-function resolveJmapTarget(
+export function resolveJmapTarget(
   account: UnifiedAccountClient,
   mailbox: Mailbox,
 ): { jmapMailboxId: string; jmapAccountId: string | undefined } {
@@ -318,6 +404,7 @@ async function fanOutUnifiedQuery(
       sourceClientAccountId: account.clientAccountId,
       sourceAccountId: account.jmapAccountId,
       sourceFolder: resolveSourceFolderName(email, account.mailboxes),
+      sourceFolderRole: resolveSourceFolderRole(email, account.mailboxes),
     }));
     mergedEmails = mergedEmails.concat(decorated);
     totalSum += result.total;
@@ -367,7 +454,7 @@ export function fetchUnifiedMailboxCounts(
 // ─── Cross-account views (unread / starred / all) ─────────────────────────────
 //
 // These merge messages across EVERY account (including shared) and across all
-// folders except the CROSS_EXCLUDED_ROLES (junk, sent, archive, trash, drafts),
+// folders except the CROSS_EXCLUDED_ROLES (junk, sent, archive, trash, drafts, all),
 // i.e. inbox + custom folders, into one date-sorted list. Unlike the per-role
 // unified fan-out above, the query spans many mailboxes per account, so the
 // filter is built from each account's included-mailbox ids.
@@ -464,6 +551,7 @@ async function fanOutCrossQuery(
       sourceClientAccountId: account.clientAccountId,
       sourceAccountId: account.jmapAccountId,
       sourceFolder: resolveSourceFolderName(email, account.mailboxes),
+      sourceFolderRole: resolveSourceFolderRole(email, account.mailboxes),
     }));
     mergedEmails = mergedEmails.concat(decorated);
     totalSum += result.total;
@@ -494,8 +582,9 @@ export async function fetchCrossViewEmails(
 }
 
 /**
- * Text search within a cross-account view: the view filter AND a free-text
- * condition, fanned out across accounts.
+ * Text search within a cross-account view: the view filter AND the free-text
+ * conditions (one per quoted phrase or `word*` part, see splitSearchText),
+ * fanned out across accounts.
  *
  * Searching from "All mail" is the exception: it searches every folder of
  * every account except Trash and Junk, the standard search panel's default
@@ -515,7 +604,7 @@ export async function searchCrossViewEmails(
   }
   return fanOutCrossQuery(accounts, (account, jmapAccountId, ids) =>
     account.client.advancedSearchEmails(
-      { operator: 'AND', conditions: [buildCrossFilter(view, ids), { text: query }] },
+      { operator: 'AND', conditions: [buildCrossFilter(view, ids), ...textConditions(query)] },
       jmapAccountId,
       limit,
       positionFor(position, account),
@@ -581,17 +670,17 @@ export async function fetchTagEmails(
   return fanOutAccountQuery(
     accounts,
     (account, jmapAccountId) => {
-      const filter = andFilters(extraFilter ?? {}, trashAndJunkExclusion(account));
+      const filter = withFolderlessExclusion(extraFilter ?? {}, account, true);
       return account.client.getEmails(
         undefined, jmapAccountId, limit, positionFor(position, account), keyword, true,
-        Object.keys(filter).length > 0 ? filter : undefined, order,
+        filter, order,
       );
     },
     compareEmails(order, { pinnedFirst: true }),
   );
 }
 
-export interface AcrossAccountsSearchOptions {
+export interface AcrossAccountsSearchOptions extends SearchRequestOptions {
   /**
    * Leave every account's Trash and Junk out: the search panel's default
    * scope, "All folders except Spam and Trash". Its "All folders" scope
@@ -619,14 +708,13 @@ export async function searchAcrossAccounts(
 ): Promise<UnifiedFetchResult> {
   return fanOutAccountQuery(
     accounts,
-    (account, jmapAccountId) => {
-      const exclusion = options.excludeTrashAndJunk ? trashAndJunkExclusion(account) : null;
-      return exclusion
-        ? account.client.advancedSearchEmails(
-            andFilters({ text: query.trim() }, exclusion), jmapAccountId, limit, positionFor(position, account),
-          )
-        : account.client.searchEmails(query, undefined, jmapAccountId, limit, positionFor(position, account));
-    },
+    // Always the filtered form: even "All folders" leaves the team notes out.
+    // searchEmails(query) sends textFilter(query) the same way.
+    (account, jmapAccountId) => account.client.advancedSearchEmails(
+      withFolderlessExclusion(textFilter(query), account, options.excludeTrashAndJunk === true),
+      jmapAccountId, limit, positionFor(position, account),
+      ...searchRequestOptions(options),
+    ),
     newestFirst,
   );
 }
@@ -645,13 +733,49 @@ export async function advancedSearchAcrossAccounts(
   return fanOutAccountQuery(
     accounts,
     (account, jmapAccountId) => account.client.advancedSearchEmails(
-      options.excludeTrashAndJunk ? andFilters(filter, trashAndJunkExclusion(account)) : filter,
+      withFolderlessExclusion(filter, account, options.excludeTrashAndJunk === true),
       jmapAccountId,
       limit,
       positionFor(position, account),
+      ...searchRequestOptions(options),
     ),
     newestFirst,
   );
+}
+
+/**
+ * The named messages, read from the account each names (its JMAP account id;
+ * none is the login's own account) and stamped with that account like any
+ * folder-less search result. Messages an account doesn't have, and ids of
+ * accounts this login doesn't reach, are left out. In the order given.
+ */
+export async function emailsByIdAcrossAccounts(
+  accounts: UnifiedAccountClient[],
+  wanted: { id: string; accountId?: string }[],
+): Promise<UnifiedFetchResult> {
+  const own = accounts.find((account) => !account.isShared);
+  const accountOf = (entry: { accountId?: string }) => entry.accountId ?? own?.jmapAccountId;
+  const reached = accounts.filter((account) => wanted.some((entry) => accountOf(entry) === account.jmapAccountId));
+  const fetched = await fanOutAccountQuery(
+    reached,
+    async (account, jmapAccountId) => {
+      const ids = wanted.filter((entry) => accountOf(entry) === account.jmapAccountId).map((entry) => entry.id);
+      const emails = await account.client.getSomeEmails(ids, jmapAccountId);
+      return { emails, total: emails.length, hasMore: false };
+    },
+    newestFirst,
+  );
+  const key = (accountId: string | undefined, id: string) => `${accountId}/${id}`;
+  const rank = new Map(wanted.map((entry, index) => [key(accountOf(entry), entry.id), index]));
+  const emails = fetched.emails
+    .filter((email) => rank.has(key(email.sourceAccountId, email.id)))
+    .sort((a, b) => rank.get(key(a.sourceAccountId, a.id))! - rank.get(key(b.sourceAccountId, b.id))!);
+  return { ...fetched, emails, total: emails.length, hasMore: false };
+}
+
+/** The trailing SearchRequestOptions argument, left off when nothing is asked of it. */
+function searchRequestOptions(options: AcrossAccountsSearchOptions): [] | [SearchRequestOptions] {
+  return options.deferSnippets ? [{ deferSnippets: true }] : [];
 }
 
 function newestFirst(a: Email, b: Email): number {
@@ -669,14 +793,14 @@ async function fanOutAccountQuery(
   run: (
     account: UnifiedAccountClient,
     jmapAccountId: string | undefined,
-  ) => Promise<{ emails: Email[]; total: number; hasMore: boolean }>,
+  ) => Promise<SearchEmailsResult>,
   sort: (a: Email, b: Email) => number,
 ): Promise<UnifiedFetchResult> {
   const errors = new Map<string, string>();
 
   type AccountResult = {
     account: UnifiedAccountClient;
-    result: { emails: Email[]; total: number; hasMore: boolean };
+    result: SearchEmailsResult;
   } | null;
 
   const promises = accounts.map(async (account): Promise<AccountResult> => {
@@ -695,10 +819,14 @@ async function fanOutAccountQuery(
   let mergedEmails: Email[] = [];
   let totalSum = 0;
   let anyHasMore = false;
+  const snippetBatches: Promise<DeferredSnippetBatch | null>[] = [];
 
   for (const outcome of results) {
     if (outcome.status !== 'fulfilled' || outcome.value === null) continue;
     const { account, result } = outcome.value;
+    if (result.snippets) {
+      snippetBatches.push(result.snippets.then((list) => (list ? { accountId: account.accountId, list } : null)));
+    }
     // Decorate shallow copies, not the shared client-returned objects. The
     // source stamps are what routes every later action (read, move, delete,
     // thread expansion) back to the owning account.
@@ -709,6 +837,7 @@ async function fanOutAccountQuery(
       sourceClientAccountId: account.clientAccountId,
       sourceAccountId: account.jmapAccountId,
       sourceFolder: resolveSourceFolderName(email, account.mailboxes),
+      sourceFolderRole: resolveSourceFolderRole(email, account.mailboxes),
     }));
     mergedEmails = mergedEmails.concat(decorated);
     totalSum += result.total;
@@ -717,7 +846,10 @@ async function fanOutAccountQuery(
 
   mergedEmails.sort(sort);
 
-  return { emails: mergedEmails, total: totalSum, hasMore: anyHasMore, errors };
+  const snippets = snippetBatches.length > 0
+    ? Promise.all(snippetBatches).then((batches) => batches.filter((batch): batch is DeferredSnippetBatch => batch !== null))
+    : undefined;
+  return { emails: mergedEmails, total: totalSum, hasMore: anyHasMore, errors, ...(snippets ? { snippets } : {}) };
 }
 
 /**
@@ -751,6 +883,11 @@ export function connectedAccountsGrew(previous: string | null, current: string):
   return current.split(',').some((id) => id !== '' && !before.has(id));
 }
 
+/** The server a client talks to, compared without case or a trailing slash. */
+export function unifiedServerKey(client: Pick<IJMAPClient, 'getServerUrl'> | undefined): string {
+  return (client?.getServerUrl?.() ?? '').trim().replace(/\/+$/, '').toLowerCase();
+}
+
 /**
  * How far the unified scope has got while logins are still reconnecting:
  * `{ loaded, total }` while some logins expected in it are not there yet,
@@ -768,4 +905,47 @@ export function unifiedLoadProgress(input: {
   if (total < 2) return null;
   const loaded = new Set(input.scope.filter((e) => !e.isShared).map((e) => e.clientAccountId)).size;
   return loaded < total ? { loaded, total } : null;
+}
+
+/**
+ * Drops mailboxes that are reachable through more than one logged-in account,
+ * so each folder contributes to the aggregate views exactly once.
+ *
+ * A folder shared with a second login (owner + grantee both logged in), or
+ * shared with two logins at once, otherwise yields one entry per reaching
+ * login: its messages list twice and its unread count is summed twice.
+ *
+ * A mailbox is identified by its server, its owning JMAP account and its
+ * server-side id (a shared entry's `originalId`). JMAP account and mailbox ids
+ * are only unique on one server (Stalwart hands out short ids like "b" or "c"
+ * everywhere), so logins on different servers never cover each other's
+ * folders. Personal entries always win and are never trimmed, so
+ * an owner's folder is read through the owner's own login and honors their
+ * folder selection. Shared entries keep only mailboxes not already covered and
+ * are dropped when none remain. Order is preserved.
+ */
+export function dedupeUnifiedAccounts(accounts: UnifiedAccountClient[]): UnifiedAccountClient[] {
+  const seen = new Set<string>();
+  const key = (account: UnifiedAccountClient, mailboxId: string) =>
+    `${unifiedServerKey(account.client)}\u0000${account.jmapAccountId}\u0000${mailboxId}`;
+  for (const account of accounts) {
+    if (account.isShared) continue;
+    for (const m of account.mailboxes) seen.add(key(account, m.id));
+  }
+  const out: UnifiedAccountClient[] = [];
+  for (const account of accounts) {
+    if (!account.isShared) {
+      out.push(account);
+      continue;
+    }
+    const mailboxes = account.mailboxes.filter((m) => {
+      const k = key(account, m.originalId ?? m.id);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (mailboxes.length === 0) continue;
+    out.push(mailboxes.length === account.mailboxes.length ? account : { ...account, mailboxes });
+  }
+  return out;
 }

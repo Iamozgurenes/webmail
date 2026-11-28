@@ -1,4 +1,5 @@
 import type { Email } from "@/lib/jmap/types";
+import { stripBidiControls } from "@/lib/bidi";
 
 // Allow any Unicode letter or digit (so umlauts, accents, CJK survive) plus a
 // small set of safe punctuation. Everything else - emojis, RTL/zero-width
@@ -19,13 +20,6 @@ export interface FilenameTransformOptions {
 export interface EmailFilenameOptions extends FilenameTransformOptions {
   template?: string;
 }
-
-export const DEFAULT_TRANSFORM: Required<FilenameTransformOptions> = {
-  spaceReplacement: "keep",
-  lowercase: false,
-  stripDiacritics: false,
-  collapseSeparators: true,
-};
 
 export const DEFAULT_EMAIL_TEMPLATE = "{date} ({from}-{to}) {subject}";
 export const DEFAULT_ATTACHMENT_TEMPLATE = "{filename}";
@@ -227,6 +221,15 @@ export function attachmentDownloadFilename(
   return `${transformedStem}.${transformedExt}`;
 }
 
+// The download name of an attachment the user renamed: their name as typed,
+// without the template or the transforms. Only what a file system can't take
+// (control characters and `<>:"/\|?*`) becomes `_`.
+export function renamedAttachmentFilename(name: string): string {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = stripBidiControls(name).replace(/[\u0000-\u001f\u007f-\u009f<>:"/\\|?*]/g, "_").trim();
+  return cleaned || "attachment";
+}
+
 // Pick a name for `stem` + `ext` that is not already in `used`. First choice
 // is the bare name, then `stem [tag]ext`, then a running counter. Every step
 // produces a new candidate, so this always terminates - the previous inline
@@ -276,7 +279,7 @@ export function bundleExportFilename(
 }
 
 // Build a synthetic email for previewing templates in the settings UI.
-export function buildSampleEmail(): Email {
+export function buildSampleEmail(subject = "Benachrichtigung von Ihrem Gerät"): Email {
   // Use a fixed date so the preview doesn't churn as the user types.
   const iso = "2026-05-22T14:05:33Z";
   return {
@@ -290,7 +293,7 @@ export function buildSampleEmail(): Email {
     from: [{ name: "Alice Sender", email: "alice@example.com" }],
     to: [{ name: "Bob Recipient", email: "bob@example.com" }],
     cc: [],
-    subject: "Benachrichtigung von Ihrem Gerät",
+    subject,
     preview: "",
     hasAttachment: true,
     blobId: "sample-blob",

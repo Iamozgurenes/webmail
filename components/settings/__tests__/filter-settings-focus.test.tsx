@@ -5,6 +5,7 @@ import type { SieveCapabilities } from '@/lib/jmap/sieve-types';
 import { useAuthStore } from '@/stores/auth-store';
 import { useEmailStore } from '@/stores/email-store';
 import { useFilterStore } from '@/stores/filter-store';
+import { useSettingsStore } from '@/stores/settings-store';
 import { FilterSettings } from '../filter-settings';
 
 // The real settings page and its dialogs, against what happens in the
@@ -27,6 +28,7 @@ const initial = {
   auth: useAuthStore.getState(),
   email: useEmailStore.getState(),
   filter: useFilterStore.getState(),
+  settings: useSettingsStore.getState(),
 };
 
 beforeEach(() => {
@@ -49,12 +51,13 @@ afterEach(() => {
   useAuthStore.setState(initial.auth, true);
   useEmailStore.setState(initial.email, true);
   useFilterStore.setState(initial.filter, true);
+  useSettingsStore.setState(initial.settings, true);
 });
 
 function typeNewRule() {
   render(<FilterSettings />);
   fireEvent.click(screen.getByText('add_rule'));
-  const name = screen.getByPlaceholderText('rule_name_placeholder');
+  const name = screen.getByLabelText('rule_name');
   name.focus();
   fireEvent.change(name, { target: { value: 'News' } });
   return name;
@@ -75,6 +78,8 @@ describe('typing in a dialog on the filter page while things happen in the backg
   });
 
   it('keeps the focus in the Sieve editor through the connection check', () => {
+    // The raw editor is an advanced tool (settings-13).
+    useSettingsStore.setState({ showAdvancedSettings: true });
     render(<FilterSettings />);
     fireEvent.click(screen.getByText('raw_editor'));
     const script = screen.getByLabelText('script_content');
@@ -88,10 +93,11 @@ describe('typing in a dialog on the filter page while things happen in the backg
     act(() => useFilterStore.setState({ isLoading: true }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     act(() => useFilterStore.setState({ isLoading: false }));
-    expect(screen.getByPlaceholderText('rule_name_placeholder')).toHaveValue('News');
+    expect(screen.getByLabelText('rule_name')).toHaveValue('News');
   });
 
   it('keeps the Sieve editor and what was typed through a reload of the filters', () => {
+    useSettingsStore.setState({ showAdvancedSettings: true });
     render(<FilterSettings />);
     fireEvent.click(screen.getByText('raw_editor'));
     fireEvent.change(screen.getByLabelText('script_content'), { target: { value: 'keep;' } });
@@ -103,7 +109,7 @@ describe('typing in a dialog on the filter page while things happen in the backg
   it('keeps the rule dialog through a reload that fails', () => {
     typeNewRule();
     act(() => useFilterStore.setState({ error: 'offline' }));
-    expect(screen.getByPlaceholderText('rule_name_placeholder')).toHaveValue('News');
+    expect(screen.getByLabelText('rule_name')).toHaveValue('News');
   });
 
   it('still shows the loading state when no dialog is open', () => {

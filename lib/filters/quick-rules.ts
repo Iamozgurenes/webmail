@@ -268,7 +268,12 @@ export function buildPresetRule(
  * The rule "Create rule…" opens with: From = the senders, one Move with no
  * folder chosen yet, stop after it.
  */
-export function buildPrefillRule(subject: QuickRuleSubject, t: Translate, id: string): FilterRule {
+export function buildPrefillRule(
+  subject: QuickRuleSubject,
+  t: Translate,
+  id: string,
+  options: { fromSpam?: boolean } = {},
+): FilterRule {
   const hasSenders = subject.senders.length > 0;
   return {
     id,
@@ -280,11 +285,58 @@ export function buildPrefillRule(subject: QuickRuleSubject, t: Translate, id: st
     conditions: hasSenders ? [senderCondition(subject.senders)] : [],
     actions: [{ type: 'move', value: '' }],
     stopProcessing: true,
+    ...(options.fromSpam ? { includeSpam: true } : {}),
   };
 }
 
 export function isBulwarkRule(rule: FilterRule): boolean {
   return !rule.origin || rule.origin === 'bulwark';
+}
+
+/**
+ * Whether another sender can go into the rule so that it then also matches
+ * that sender's mail: the rule has a list of exact senders to extend, or a
+ * From condition can be added as one more alternative. A rule that needs
+ * all of several conditions can't take one, since a From condition added
+ * there would narrow it to that sender's mail instead.
+ */
+export function takesSenders(rule: FilterRule): boolean {
+  if (rule.conditions.some(isSenderCondition)) return true;
+  return rule.conditions.length > 0 && (rule.matchType === 'any' || rule.conditions.length === 1);
+}
+
+/**
+ * Add one or more senders to a rule without changing what it does for the
+ * mail it matched before. An exact From-address condition is extended as an
+ * OR-list; without one, a From condition is added as an alternative (a rule
+ * with a single condition becomes "any", which means the same for that
+ * condition). A rule that can't take senders (takesSenders) stays as it is.
+ */
+export function addSendersToRule(
+  rule: FilterRule,
+  senders: RuleSender[],
+): { rule: FilterRule; added: string[] } {
+  const addresses = [...new Set(senders
+    .map(sender => normalizeAddress(sender.email))
+    .filter(address => address.includes('@')))];
+  if (addresses.length === 0 || !takesSenders(rule)) return { rule, added: [] };
+
+  const known = new Set(rule.conditions.filter(isSenderCondition)
+    .flatMap(condition => valueList(condition.value))
+    .map(address => address.toLowerCase()));
+  const added = addresses.filter(address => !known.has(address));
+  if (added.length === 0) return { rule, added };
+
+  const existingIndex = rule.conditions.findIndex(isSenderCondition);
+  const value = (values: string[]) => values.length === 1 ? values[0] : values;
+  const conditions = [...rule.conditions];
+  if (existingIndex >= 0) {
+    const existing = valueList(conditions[existingIndex].value);
+    conditions[existingIndex] = { ...conditions[existingIndex], value: value([...existing, ...added]) };
+    return { rule: { ...rule, conditions }, added };
+  }
+  conditions.push({ field: 'from', comparator: 'address_is', value: value(added) });
+  return { rule: { ...rule, matchType: 'any', conditions }, added };
 }
 
 /**
@@ -427,26 +479,60 @@ export function rulesMenuAvailability(accounts: Array<RuleAccountInfo | null>): 
 
 /** A condition the rule editor offers as a one-click chip. */
 export interface RuleSuggestion {
-  id: 'subject' | 'to' | 'list' | 'domain';
+  id: 'sender' | 'domain' | 'subject' | 'list' | 'to';
   label: string;
   condition: FilterCondition;
   /** Put the condition in place of the first one this matches, instead of adding it. */
   replaces?: (condition: FilterCondition) => boolean;
 }
 
+/** The same condition, values compared without case or order. */
+export function sameCondition(a: FilterCondition, b: FilterCondition): boolean {
+  if (!sameConditionKind(a, b)) return false;
+  const values = (c: FilterCondition) => valueList(c.value).map(v => v.toLowerCase()).sort().join('\n');
+  return values(a) === values(b);
+}
+
+const isSenderCondition = (c: FilterCondition) => c.field === 'from' && c.comparator === 'address_is';
+const isDomainCondition = (c: FilterCondition) => c.field === 'from' && c.comparator === 'domain_is';
+
 /**
- * The chips "Create rule…" offers for `anchor`, the message it was opened on:
- * its subject (without Re:/Fwd:), the own address it was delivered to, its
- * List-Id, and the senders' shared domain in place of the sender condition.
- * `t` is the settings.filters translator.
+ * The chips "Create rule…" offers for `anchor`, the message it was opened on
+ * (mail-p3-9): the sender and the senders' shared domain (each in place of
+ * the other), its subject (without Re:/Fwd:), its List-Id, and a To that
+ * tells this mail apart. The editor hides a chip whose condition the rule
+ * already has, so the sender chip shows once the domain took its place.
+ *
+ * To is offered for an alias or second identity of the account, never for
+ * `mainAddresses` (its sign-in address, which all its mail goes to); when
+ * none of `ownAddresses` is in To or Cc (a list, a group, Bcc), for the
+ * first To. `t` is the settings.filters translator.
  */
 export function buildSuggestions(
   anchor: Pick<Email, 'subject' | 'to' | 'cc'>,
   subject: QuickRuleSubject,
   ownAddresses: ReadonlySet<string>,
+  mainAddresses: ReadonlySet<string>,
   t: Translate,
 ): RuleSuggestion[] {
   const suggestions: RuleSuggestion[] = [];
+
+  if (subject.senders.length > 0) {
+    suggestions.push({
+      id: 'sender',
+      label: senderNameFor(subject.senders, t),
+      condition: senderCondition(subject.senders),
+      replaces: isDomainCondition,
+    });
+    if (subject.domain) {
+      suggestions.push({
+        id: 'domain',
+        label: t('suggest_domain', { domain: subject.domain }),
+        condition: domainCondition(subject.domain),
+        replaces: isSenderCondition,
+      });
+    }
+  }
 
   const topic = stripSubjectPrefixes(anchor.subject);
   if (topic) {
@@ -458,28 +544,25 @@ export function buildSuggestions(
     });
   }
 
-  const inTo = (anchor.to ?? []).find(a => ownAddresses.has(normalizeAddress(a.email)));
-  const inCc = inTo ? undefined : (anchor.cc ?? []).find(a => ownAddresses.has(normalizeAddress(a.email)));
-  const delivered = inTo ?? inCc;
-  if (delivered) {
-    const address = normalizeAddress(delivered.email);
-    suggestions.push({
-      id: 'to',
-      label: t(inTo ? 'suggest_to' : 'suggest_cc', { address }),
-      condition: { field: inTo ? 'to' : 'cc', comparator: 'address_is', value: address },
-    });
-  }
-
   if (subject.listId) {
     suggestions.push({ id: 'list', label: t('suggest_list'), condition: listIdCondition(subject.listId) });
   }
 
-  if (subject.domain && subject.senders.length > 0) {
+  const isOwn = (a: { email?: string | null }) => ownAddresses.has(normalizeAddress(a.email));
+  const inTo = (anchor.to ?? []).find(isOwn);
+  const inCc = inTo ? undefined : (anchor.cc ?? []).find(isOwn);
+  const delivered = inTo ?? inCc;
+  const recipient = delivered
+    ? (mainAddresses.has(normalizeAddress(delivered.email)) ? null : { field: inTo ? 'to' as const : 'cc' as const, address: normalizeAddress(delivered.email) })
+    : (() => {
+        const first = (anchor.to ?? []).map(a => normalizeAddress(a.email)).find(a => a.includes('@'));
+        return first ? { field: 'to' as const, address: first } : null;
+      })();
+  if (recipient) {
     suggestions.push({
-      id: 'domain',
-      label: t('suggest_domain', { domain: subject.domain }),
-      condition: domainCondition(subject.domain),
-      replaces: (c) => c.field === 'from' && c.comparator === 'address_is',
+      id: 'to',
+      label: t(recipient.field === 'to' ? 'suggest_to' : 'suggest_cc', { address: recipient.address }),
+      condition: { field: recipient.field, comparator: 'address_is', value: recipient.address },
     });
   }
 

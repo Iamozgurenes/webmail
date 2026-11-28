@@ -5,6 +5,8 @@ import { useTranslations } from "next-intl";
 import { Loader2, ExternalLink } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { liteMountedAssetUrl } from "@/lib/lite";
+import { isInlineSafeBlob } from "@/lib/file-preview";
+import { canOpenUrlInNewWindow } from "@/lib/standalone-display";
 
 // Real inline PDF preview for mobile browsers. Android Chrome / iOS WebKit have
 // no native inline PDF viewer, so the desktop <iframe src=blob:> approach
@@ -28,11 +30,12 @@ const MAX_ZOOM = 4; // pinch can go a bit beyond the double-tap steps
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_SLOP = 30; // px
 
-// `blob` is the document itself; `url` (a blob: URL for the same bytes) is only
-// used for the open-in-new-tab fallback. pdf.js must be fed the bytes, not the
+// `blob` is the document itself; `url` (a blob: URL of that Blob) is only
+// used for the open-in-new-tab fallback, offered when the Blob's type is on the
+// inline-safe list (lib/file-preview.ts). pdf.js must be fed the bytes, not the
 // URL: fetching a blob: URL is governed by CSP connect-src, which doesn't (and
 // shouldn't need to) allow blob:, so getDocument({ url }) is blocked (#871).
-export function PdfMobileViewer({ url, blob }: { url: string; blob: Blob }) {
+export function PdfMobileViewer({ url, blob, allowNewTab = true }: { url: string; blob: Blob; /** False under a device policy without downloads. */ allowNewTab?: boolean }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const zoom = useRef({ step: 0, scale: 1 });
@@ -216,15 +219,21 @@ export function PdfMobileViewer({ url, blob }: { url: string; blob: Blob }) {
       {status === "error" && (
         // pdf.js couldn't render this document (corrupt/encrypted, worker load
         // failure, ...). Offer the OS/native viewer instead of a stuck frame.
+        // An installed app cannot open the blob: URL in a new window (#865),
+        // so it only says so; the header's download button still works.
         <div className="flex justify-center py-10">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
-          >
-            <ExternalLink className="w-4 h-4 me-2" />
-            {t("open_in_new_tab")}
-          </Button>
+          {allowNewTab && canOpenUrlInNewWindow(url) && isInlineSafeBlob(blob) ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.open(url, "_blank", "noopener,noreferrer")}
+            >
+              <ExternalLink className="w-4 h-4 me-2" />
+              {t("open_in_new_tab")}
+            </Button>
+          ) : (
+            <p className="text-sm text-destructive">{t("preview_error")}</p>
+          )}
         </div>
       )}
       <div ref={pagesRef} className="w-full" />

@@ -1,39 +1,82 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useId } from "react";
+import { useCloseBesideControls } from "@/hooks/use-close-beside-controls";
 import { useTranslations, useLocale } from "next-intl";
 import { toast } from "@/stores/toast-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TimeField } from "@/components/ui/time-field";
 import { LinkifiedText } from "@/components/ui/linkified-text";
-import { X, Trash2, Check, Users, CalendarDays, Copy, Pencil, Clock, MapPin, Video, Repeat, Bell, AlignLeft, Plus } from "@/components/icons";
-import { format, parseISO, addHours, isSameDay } from "date-fns";
-import type { CalendarEvent, Calendar, CalendarParticipant, CalendarEventAlert, CalendarRecurrenceRule } from "@/lib/jmap/types";
+import { X, Trash2, Users, CalendarDays, CopyPlus, Pencil, Clock, MapPin, Video, Repeat, Bell, AlignLeft, AlertTriangle, MoreVertical, Lock, Maximize2, Minimize2, Paperclip } from "@/components/icons";
+import { IconButton } from "@/components/ui/icon-button";
+import { findMeetingLink, locationAction, mapsUrl, primaryLocationName } from "@/lib/event-links";
+import { descriptionAsText, isHtmlDescription, plainDescriptionFields } from "@/lib/calendar-description";
+import { locationsWithName } from "@/lib/calendar-event-normalization";
+import { ParticipantStatusBadge } from "./rsvp-buttons";
+import { format, parseISO, addDays, addHours, isSameDay } from "date-fns";
+import type { CalendarEvent, Calendar, CalendarLink, CalendarParticipant, CalendarEventAlert, CalendarRecurrenceRule } from "@/lib/jmap/types";
+import { AlertListEditor, AlertSummary, formatEventAlertsLabel } from "./alert-list-editor";
+import { alertRowToOffset, describeAlert, getCalendarDefaultAlerts, newAlertRow, withOwnAlertIds, type AlertAction, type AlertRow as EditableAlertRow, type AlertUnit } from "@/lib/calendar-alerts";
 import { RecurrenceEditor, buildRecurrenceSummary, isSimpleRecurrenceRule } from "./recurrence-editor";
-import { parseDuration, getEventColor } from "./event-card";
+import { parseDuration, getEventColor, sanitizeColor } from "./event-card";
+import { CalendarColorPicker } from "@/components/settings/calendar-management-settings";
 import { buildAllDayDuration, getEventDisplayEndDate, getEventEndDate, getEventStartDate, getPrimaryCalendarId } from "@/lib/calendar-utils";
-import { displayNow, getEffectiveTimeZone } from "@/lib/timezone";
-import { createRecurrenceRule } from "@/lib/recurrence-rule";
+import { displayNow, fromDisplayDate, fromWallClock, getEffectiveTimeZone, parseLocalDateTime, toZonedDisplayDate } from "@/lib/timezone";
+import { TimeZonePicker } from "@/components/settings/time-zone-picker";
+import { addToWall, compareWall, displayToZoneWall, eventFormTimeZone, eventZonedTimes, timeZoneCity, wallFields, zonedTimesText, zoneFieldsToDisplay, zoneWallDurationMs, zoneWallToDisplay } from "@/lib/event-time-zone";
+import { createRecurrenceRule, sameRecurrenceRules } from "@/lib/recurrence-rule";
 import { ParticipantInput, type ParticipantInputHandle } from "./participant-input";
 import { ParticipantAvailability } from "./participant-availability";
+import { FindATime } from "./find-a-time";
+import { SchedulingAssistant } from "./scheduling-assistant";
+import { AnswerBars, useAccountOwner, useAnswerView } from "./answer-bars";
+import type { AnswerTarget } from "@/lib/calendar-delegate";
 import {
-  isOrganizer,
+  eventOrganizer,
   getUserParticipantId,
-  getUserStatus,
   getParticipantList,
   getStatusCounts,
-  buildParticipantMap,
+  participantFieldsToSave,
+  type OrganizerOnBehalf,
+  userOrganizes,
 } from "@/lib/calendar-participants";
-import { canUserRsvp, getEventEditability, canCreateEventsIn } from "@/lib/calendar-editability";
+import { canUserRsvp, getEventEditability } from "@/lib/calendar-editability";
+import { eventTargets, preferredTarget } from "@/lib/calendar-targets";
+import { CalendarSelect } from "@/components/calendar/calendar-select";
+import { useAccountStore } from "@/stores/account-store";
+import { useCalendarStore } from "@/stores/calendar-store";
+import { useAuthStore } from "@/stores/auth-store";
+import { changesWhen, type EditorAttendee, type EventEditorState } from "@/lib/recurrence-scope-edit";
 import { PluginSlot } from "@/components/plugins/plugin-slot";
+import { linkCallback } from "@/lib/plugin-sandbox/slot-callbacks";
 import { useSettingsStore } from "@/stores/settings-store";
-import { generateUUID } from "@/lib/utils";
-import { buildDuplicateEventData } from "@/lib/calendar-duplicate";
+import { endAfterEventLength, eventLengthMs } from "@/lib/calendar-event-length";
+import { cn, generateUUID } from "@/lib/utils";
 import { useFormatEventDate } from "@/hooks/use-format-event-date";
+import { useCalendarLocale } from "@/hooks/use-calendar-locale";
 import { useIsPaneScoped } from "@/hooks/use-pane-context";
 import { useContactNameResolver } from "@/hooks/use-contact-name-resolver";
-import { calendarHooks } from "@/lib/plugin-hooks";
-import type { ConflictWarning } from "@/lib/plugin-types";
+import { useEventUserEmails } from "@/hooks/use-event-user-emails";
+import { findOverlappingEvents } from "@/lib/calendar-overlaps";
+import { confirmInvitationRecipients } from "@/lib/outgoing/external-recipients";
+import {
+  calendarFormHooks,
+  calendarHooks,
+  type CalendarEventFormSavePatch,
+} from "@/lib/plugin-hooks";
+import type { CalendarEventView, ConflictWarning } from "@/lib/plugin-types";
+import { eventToView } from "@/lib/plugin-projection";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useConfirmDialog } from "@/hooks/use-confirm-dialog";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { useCvdColor } from "@/hooks/use-cvd-color";
+import { gateLinkClick } from "@/lib/plugin-hook-result";
+import { useCollectionNames } from "@/hooks/use-collection-names";
+import { formatDurationDisplay } from "./event-detail-popover";
+import { attachmentLink, eventAttachments, linksWithAttachmentChanges } from "@/lib/calendar-attachments";
+import { attachmentAccount, EventAttachmentList, EventAttachmentsRow, useEventAttachmentDownload, type PendingAttachment } from "./event-attachments";
+import { formatFileSize } from "@/lib/utils";
 
 export interface PendingEventPreview {
   start: Date;
@@ -49,16 +92,45 @@ interface EventModalProps {
   defaultDate?: Date;
   defaultEndDate?: Date;
   defaultAllDay?: boolean;
+  /** Open an existing event straight in the form instead of its summary. */
+  startInEditMode?: boolean;
+  /** Title to start a new event with (from the quick editor's "More options"). */
+  defaultTitle?: string;
   defaultCalendarId?: string;
-  onSave: (data: Partial<CalendarEvent>, sendSchedulingMessages?: boolean) => void | Promise<void>;
+  /**
+   * `editor` is what the editor had besides `data`, for a save that covers
+   * more than the event it was opened on (every occurrence of a series).
+   */
+  onSave: (data: Partial<CalendarEvent>, sendSchedulingMessages?: boolean, editor?: EventEditorState) => void | Promise<void>;
   onDelete?: (id: string, sendSchedulingMessages?: boolean) => void;
-  onDuplicate?: (data: Partial<CalendarEvent>) => void;
-  onRsvp?: (eventId: string, participantId: string, status: CalendarParticipant['participationStatus']) => void;
+  /** Opens the editor on an unsaved copy of the event (copyOf). */
+  onDuplicate?: (event: CalendarEvent) => void;
+  /**
+   * A new event that starts as a copy of this one: same date and time, text,
+   * places, repeat, alerts and guests. Nothing is saved until Save (pim-p2-17).
+   */
+  copyOf?: CalendarEvent | null;
+  /** `sentBy`: answering for the calendar's owner (lib/calendar-delegate.ts). */
+  onRsvp?: (eventId: string, participantId: string, status: CalendarParticipant['participationStatus'], sentBy?: string) => void;
   onClose: () => void;
   onPreviewChange?: (preview: PendingEventPreview | null) => void;
+  /** Opens the event's action menu (export, copy, ...) under the ⋮ of the event view. */
+  onMore?: (anchor: HTMLElement) => void;
+  /** Told whether the form holds changes that aren't saved, so the page can ask before it drops them. */
+  onDirtyChange?: (dirty: boolean) => void;
   currentUserEmails?: string[];
   isSubscriptionCalendar?: (calendarId: string) => boolean;
+  /** The server's maxParticipantsPerEvent, for a warning; null when not advertised. */
+  maxParticipants?: number | null;
   isMobile?: boolean;
+  /**
+   * The desktop sheet shows as a large dialog (#1757); onToggleExpand
+   * switches it, and without it there is no button.
+   */
+  expanded?: boolean;
+  onToggleExpand?: () => void;
+  /** The events loaded in the calendar: the form says which of them share its time (#1685). */
+  overlapEvents?: CalendarEvent[];
 }
 
 /**
@@ -72,6 +144,45 @@ export function shiftedEnd(oldStart: Date, oldEnd: Date, newStart: Date): Date |
   const durationMs = oldEnd.getTime() - oldStart.getTime();
   if (durationMs < 0) return null;
   return new Date(newStart.getTime() + durationMs);
+}
+
+/** What the editor's Status, Show as and Visibility fields hold. */
+export interface EventVisibilityChoice {
+  freeBusyStatus: CalendarEvent["freeBusyStatus"];
+  /** Undefined when the field isn't offered: only the calendar's owner sets privacy. */
+  privacy?: CalendarEvent["privacy"];
+  /** Undefined when the field isn't offered: an invitation's status is the organizer's (#1909). */
+  status?: CalendarEvent["status"];
+}
+
+/**
+ * Status, free/busy and privacy for a save. A new event gets what the
+ * editor holds, confirmed unless the user picked another status. An edit
+ * sends each only when the user changed it: Stalwart 1.0 refuses an edit of
+ * one occurrence whose privacy differs from its series', and an event
+ * without CLASS or STATUS has no privacy or status at all. Pure, for testing.
+ */
+export function savedStatusFields(
+  event: CalendarEvent | null | undefined,
+  choice: EventVisibilityChoice = { freeBusyStatus: "busy", privacy: "public" },
+): Partial<Pick<CalendarEvent, "status" | "freeBusyStatus" | "privacy">> {
+  if (!event) {
+    return { status: choice.status ?? "confirmed", freeBusyStatus: choice.freeBusyStatus, privacy: choice.privacy ?? "public" };
+  }
+  const fields: Partial<Pick<CalendarEvent, "status" | "freeBusyStatus" | "privacy">> = {};
+  if (choice.status && choice.status !== (event.status ?? "confirmed")) fields.status = choice.status;
+  if (choice.freeBusyStatus !== (event.freeBusyStatus ?? "busy")) fields.freeBusyStatus = choice.freeBusyStatus;
+  if (choice.privacy && choice.privacy !== (event.privacy ?? "public")) fields.privacy = choice.privacy;
+  return fields;
+}
+
+/**
+ * What Show as starts at for a new event: an all-day one (a holiday, a
+ * birthday, a trip) doesn't block the day, a timed one does, as in Outlook
+ * and Google Calendar (#1684). Pure, for testing.
+ */
+export function defaultShowAs(allDay: boolean): CalendarEvent["freeBusyStatus"] {
+  return allDay ? "free" : "busy";
 }
 
 function formatDateInput(d: Date): string {
@@ -101,84 +212,90 @@ function buildDuration(startDate: Date, endDate: Date): string {
 
 type RecurrenceOption = "none" | "daily" | "weekly" | "monthly" | "yearly" | "custom";
 
-type AlertUnit = "at_time" | "minutes" | "hours" | "days" | "weeks";
-
-interface AlertRow {
-  id: string;
-  value: number;
-  unit: AlertUnit;
+/**
+ * An editor row, with the event alert it was read from: a row left as it was
+ * keeps that alert, under its id.
+ */
+export interface AlertRow extends EditableAlertRow {
+  source?: { alertId: string; value: number; unit: AlertUnit; action: AlertAction };
 }
 
-let alertRowSeq = 0;
-function newAlertRow(value: number, unit: AlertUnit): AlertRow {
-  alertRowSeq += 1;
-  return { id: `r${alertRowSeq}`, value, unit };
-}
-
-function alertRowToOffset(row: AlertRow): string | null {
-  if (row.unit === "at_time") return "PT0S";
-  const v = Math.max(0, Math.floor(row.value));
-  if (!Number.isFinite(v) || v <= 0) return null;
-  switch (row.unit) {
-    case "minutes": return `-PT${v}M`;
-    case "hours": return `-PT${v}H`;
-    case "days": return `-P${v}D`;
-    case "weeks": return `-P${v}W`;
+/**
+ * The editor rows for an event's alerts, and the alerts the rows cannot
+ * show (absolute triggers, offsets after the start or relative to the end),
+ * which a save keeps as they are.
+ */
+export function alertRowsOf(alerts: CalendarEvent["alerts"] | undefined): {
+  rows: AlertRow[];
+  preserved: Record<string, CalendarEventAlert>;
+} {
+  const rows: AlertRow[] = [];
+  const preserved: Record<string, CalendarEventAlert> = {};
+  for (const [id, alert] of Object.entries(alerts ?? {})) {
+    const row = describeAlert(alert);
+    if (!row) {
+      preserved[id] = alert;
+      continue;
+    }
+    rows.push({ ...newAlertRow(row.value, row.unit, row.action), source: { alertId: id, ...row } });
   }
+  return { rows, preserved };
 }
 
-function offsetToAlertRow(offset: string): AlertRow | null {
-  if (offset === "PT0S" || offset === "P0D" || offset === "PT0M") {
-    return newAlertRow(0, "at_time");
+/**
+ * What a save sends for the alerts the user set themselves: nothing when
+ * they are as the event had them. Rows the user left alone keep their alert
+ * as it was, under its id; new and changed rows become new alerts.
+ *
+ * On an event that used its calendar's default alerts, setting them turns
+ * the defaults off: while `useDefaultAlerts` is on, Stalwart 1.0 fills the
+ * defaults into `alerts` and shows those instead of the event's own, so a
+ * change would not stick. The alerts then get ids of their own
+ * (withOwnAlertIds), away from the event's and the calendar's default ids
+ * (`reservedIds`). 0.16 stores the alerts either way.
+ */
+export function buildAlertsPatch(
+  event: Pick<CalendarEvent, "alerts" | "useDefaultAlerts"> | null | undefined,
+  rows: AlertRow[],
+  preserved: Record<string, CalendarEventAlert>,
+  reservedIds: Iterable<string> = [],
+): Partial<Pick<CalendarEvent, "alerts" | "useDefaultAlerts">> {
+  const original = event?.alerts ?? {};
+  const kept: Record<string, CalendarEventAlert> = { ...preserved };
+  const added: CalendarEventAlert[] = [];
+  for (const row of rows) {
+    const offset = alertRowToOffset(row);
+    if (offset === null) continue;
+    const { source } = row;
+    if (source && row.value === source.value && row.unit === source.unit && row.action === source.action
+      && original[source.alertId]) {
+      kept[source.alertId] = original[source.alertId];
+      continue;
+    }
+    added.push({
+      "@type": "Alert",
+      trigger: { "@type": "OffsetTrigger", offset, relativeTo: "start" },
+      action: row.action,
+      acknowledged: null,
+      relatedTo: null,
+    });
   }
-  let m = offset.match(/^-?P(\d+)W$/);
-  if (m) return newAlertRow(parseInt(m[1], 10), "weeks");
-  m = offset.match(/^-?P(\d+)D$/);
-  if (m) return newAlertRow(parseInt(m[1], 10), "days");
-  m = offset.match(/^-?PT(\d+)H$/);
-  if (m) return newAlertRow(parseInt(m[1], 10), "hours");
-  m = offset.match(/^-?PT(\d+)M$/);
-  if (m) {
-    const mins = parseInt(m[1], 10);
-    if (mins > 0 && mins % 1440 === 0) return newAlertRow(mins / 1440, "days");
-    if (mins > 0 && mins % 60 === 0) return newAlertRow(mins / 60, "hours");
-    return newAlertRow(mins, "minutes");
-  }
-  return null;
-}
 
-function formatAlertRowLabel(
-  row: { value: number; unit: AlertUnit },
-  t: ReturnType<typeof useTranslations>
-): string {
-  if (row.unit === "at_time") return t("alerts.at_time");
-  switch (row.unit) {
-    case "minutes": return t("alerts.minutes_before", { count: row.value });
-    case "hours": return t("alerts.hours_before", { count: row.value });
-    case "days": return t("alerts.days_before", { count: row.value });
-    case "weeks": return t("alerts.weeks_before", { count: row.value });
-  }
-}
+  // A new event, or one that leaves its calendar's defaults, says so.
+  const leavesDefaults = !event || !!event.useDefaultAlerts;
+  const keptAll = Object.keys(original).every((id) => id in kept);
+  if (!leavesDefaults && added.length === 0 && keptAll) return {};
 
-function formatDurationDisplay(minutes: number): string {
-  if (minutes < 60) return `${minutes}min`;
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (m === 0) return `${h}h`;
-  return `${h}h${m}min`;
-}
-
-function getAlertLabel(event: CalendarEvent, t: ReturnType<typeof useTranslations>): string | null {
-  if (!event.alerts) return null;
-  const labels: string[] = [];
-  for (const alert of Object.values(event.alerts)) {
-    if (alert.trigger["@type"] !== "OffsetTrigger") continue;
-    const row = offsetToAlertRow(alert.trigger.offset);
-    if (!row) continue;
-    labels.push(formatAlertRowLabel(row, t));
-  }
-  if (labels.length === 0) return null;
-  return labels.join(", ");
+  const taken = [...Object.keys(original), ...reservedIds];
+  const alerts = event?.useDefaultAlerts
+    ? withOwnAlertIds([...Object.values(kept), ...added], taken)
+    : { ...kept, ...withOwnAlertIds(added, taken) };
+  const patch: Partial<Pick<CalendarEvent, "alerts" | "useDefaultAlerts">> = {};
+  if (leavesDefaults) patch.useDefaultAlerts = false;
+  // A new event without alerts sends none.
+  if (Object.keys(alerts).length > 0) patch.alerts = alerts;
+  else if (event) patch.alerts = null;
+  return patch;
 }
 
 function getRecurrenceLabel(event: CalendarEvent, t: ReturnType<typeof useTranslations>, locale: string): string | null {
@@ -192,20 +309,42 @@ export function EventModal({
   defaultDate,
   defaultEndDate,
   defaultAllDay,
+  defaultTitle,
+  startInEditMode,
   defaultCalendarId,
   onSave,
   onDelete,
   onDuplicate,
+  copyOf = null,
   onRsvp,
   onClose,
   onPreviewChange,
+  onMore,
+  onDirtyChange,
   currentUserEmails = [],
   isSubscriptionCalendar,
+  maxParticipants = null,
   isMobile = false,
+  expanded = false,
+  onToggleExpand,
+  overlapEvents,
 }: EventModalProps) {
   const t = useTranslations("calendar");
+  const paint = useCvdColor();
+  // Ids that tie each visible label to its field.
+  const labelIdBase = useId();
+  const labelFor = (key: string) => `${labelIdBase}-${key}`;
+  const tCommon = useTranslations("common");
+  const tEvent = useTranslations("ux_pim_event");
+  const tDelegate = useTranslations("calendar_delegate");
+  const shownName = useCollectionNames();
+  // The header's close goes to its start when the window's own close is at its end.
+  const [header, setHeader] = useState<HTMLDivElement | null>(null);
+  const closeFirst = useCloseBesideControls(header);
   const locale = useLocale();
   const timeFormat = useSettingsStore((s) => s.timeFormat);
+  // How long a new event lasts (#1318).
+  const defaultEventLength = useSettingsStore((s) => s.defaultEventLength);
   const timeDisplayFmt = timeFormat === "12h" ? "h:mm a" : "HH:mm";
   // Inside a Pro pane the "mobile" layout must cover the pane, not the
   // viewport - a `fixed inset-0` editor from a split pane would take over
@@ -214,15 +353,21 @@ export function EventModal({
   const isPaneScoped = useIsPaneScoped();
   const mobileRootClass = isPaneScoped
     ? "absolute inset-0 z-40 flex flex-col bg-background"
-    : "fixed inset-0 z-50 flex flex-col bg-background";
+    : "fixed inset-0 z-50 flex flex-col bg-background pt-[var(--titlebar-inset)]";
   const isEdit = !!event;
+  // What the form starts from: the event, or for a copy the event copied.
+  const seed = event ?? copyOf;
   const formatEventDate = useFormatEventDate();
-  const [mode, setMode] = useState<"view" | "edit">(isEdit ? "view" : "edit");
+  const { formatDateRangeLabel } = useCalendarLocale();
+  const [mode, setMode] = useState<"view" | "edit">(isEdit && !startInEditMode ? "view" : "edit");
 
+  // Only the organizer invites: someone else's invitation keeps its
+  // attendees as the organizer sent them, and a save of the user's own copy
+  // sends no messages. The owner's meeting in a calendar shared with the
+  // user is the organizer's copy (userOrganizes).
   const userIsOrganizer = useMemo(() => {
-    if (!event) return true;
-    if (!event.participants) return true;
-    return isOrganizer(event, currentUserEmails);
+    if (!event?.participants) return true;
+    return userOrganizes(event, currentUserEmails);
   }, [event, currentUserEmails]);
 
   // Gate affordances on calendar rights, not identity (see calendar-editability).
@@ -258,15 +403,10 @@ export function EventModal({
     return getUserParticipantId(event, currentUserEmails);
   }, [event, currentUserEmails]);
 
-  const userCurrentStatus = useMemo(() => {
-    if (!event) return null;
-    return getUserStatus(event, currentUserEmails);
-  }, [event, currentUserEmails]);
-
   const existingParticipants = useMemo(() => {
-    if (!event) return [];
-    return getParticipantList(event, { resolveName: resolveContactName });
-  }, [event, resolveContactName]);
+    if (!seed) return [];
+    return getParticipantList(seed, { resolveName: resolveContactName });
+  }, [seed, resolveContactName]);
 
   const organizerInfo = useMemo(() => {
     if (!event?.participants) return null;
@@ -275,7 +415,7 @@ export function EventModal({
   }, [event, existingParticipants]);
 
   const getInitialStart = (): Date => {
-    if (event?.start) return getEventStartDate(event);
+    if (seed?.start) return getEventStartDate(seed);
     if (defaultDate) {
       const d = new Date(defaultDate);
       if (defaultEndDate) return d;
@@ -289,29 +429,67 @@ export function EventModal({
   };
 
   const getInitialEnd = (): Date => {
-    if (event?.start) {
-      if (event.showWithoutTime) {
-        return getEventDisplayEndDate(event);
+    if (seed?.start) {
+      if (seed.showWithoutTime) {
+        return getEventDisplayEndDate(seed);
       }
-      return getEventEndDate(event);
+      return getEventEndDate(seed);
     }
     if (defaultEndDate) return new Date(defaultEndDate);
-    return addHours(getInitialStart(), 1);
+    return endAfterEventLength(getInitialStart(), defaultEventLength);
   };
 
-  const [title, setTitle] = useState(event?.title || "");
-  const [description, setDescription] = useState(event?.description || "");
+  const [title, setTitle] = useState(seed?.title || defaultTitle || "");
+  // An HTML description is shown and edited as its text.
+  const eventDescription = useMemo(() => (seed ? descriptionAsText(seed) : ""), [seed]);
+  const [description, setDescription] = useState(eventDescription);
   const [location, setLocation] = useState(
-    event?.locations ? Object.values(event.locations)[0]?.name || "" : ""
+    seed?.locations ? Object.values(seed.locations)[0]?.name || "" : ""
   );
   const [virtualLocation, setVirtualLocation] = useState(
-    event?.virtualLocations ? Object.values(event.virtualLocations)[0]?.uri || "" : ""
+    seed?.virtualLocations ? Object.values(seed.virtualLocations)[0]?.uri || "" : ""
   );
-  const [startDate, setStartDate] = useState(formatDateInput(getInitialStart()));
-  const [startTime, setStartTime] = useState(formatTimeInput(getInitialStart()));
-  const [endDate, setEndDate] = useState(formatDateInput(getInitialEnd()));
-  const [endTime, setEndTime] = useState(formatTimeInput(getInitialEnd()));
-  const [allDay, setAllDay] = useState(event?.showWithoutTime || defaultAllDay || false);
+  // The zone the date and time fields are in, and a save writes: the
+  // event's own, the user's for a new event, none for a floating one. An
+  // edit used to save every event in the user's zone (pim-2).
+  const userTimeZone = getEffectiveTimeZone();
+  const [timeZone, setTimeZone] = useState<string | null>(() => eventFormTimeZone(seed, userTimeZone));
+  const [showZonePicker, setShowZonePicker] = useState(false);
+  const [initialStartWall] = useState(() => displayToZoneWall(getInitialStart(), timeZone));
+  const [initialEndWall] = useState(() => displayToZoneWall(getInitialEnd(), timeZone));
+  const [startDate, setStartDate] = useState(formatDateInput(initialStartWall));
+  const [startTime, setStartTime] = useState(formatTimeInput(initialStartWall));
+  const [endDate, setEndDate] = useState(formatDateInput(initialEndWall));
+  const [endTime, setEndTime] = useState(formatTimeInput(initialEndWall));
+  const [allDay, setAllDay] = useState(seed?.showWithoutTime || defaultAllDay || false);
+  // A new all-day event starts as free, a timed one as busy (#1684), until
+  // the user picks one under Show as.
+  const [freeBusyStatus, setFreeBusyStatus] = useState<CalendarEvent["freeBusyStatus"]>(
+    () => (seed ? seed.freeBusyStatus ?? "busy" : defaultShowAs(!!defaultAllDay)),
+  );
+  const showAsPickedRef = useRef(false);
+  const handleAllDayChange = (next: boolean) => {
+    setAllDay(next);
+    if (!seed && !showAsPickedRef.current) setFreeBusyStatus(defaultShowAs(next));
+  };
+  const [privacy, setPrivacy] = useState<CalendarEvent["privacy"]>(seed?.privacy ?? "public");
+  // Confirmed, tentative or cancelled (#1909). A copy starts confirmed.
+  const [status, setStatus] = useState<CalendarEvent["status"]>(event?.status ?? "confirmed");
+  // The event's own colour; null paints it in its calendar's (#1668).
+  const [color, setColor] = useState<string | null>(seed?.color || null);
+  // The zone the fields are on: none for an all-day event.
+  const fieldZone = allDay ? null : timeZone;
+  // The form's times on the user's clock, beside another zone's.
+  const formYourTimes = useMemo(() => {
+    if (!fieldZone || fieldZone === userTimeZone) return null;
+    const from = zoneWallToDisplay(new Date(`${startDate}T${startTime || "00:00"}:00`), fieldZone);
+    const to = zoneWallToDisplay(new Date(`${endDate}T${endTime || "00:00"}:00`), fieldZone);
+    if (isNaN(from.getTime()) || isNaN(to.getTime())) return null;
+    const time = (d: Date) => format(d, timeDisplayFmt);
+    const onOtherDay = !isSameDay(from, new Date(`${startDate}T00:00:00`));
+    const day = onOtherDay ? `${new Intl.DateTimeFormat(locale, { weekday: "short" }).format(from)} ` : "";
+    return `${day}${time(from)}–${time(to)}`;
+  }, [fieldZone, userTimeZone, startDate, startTime, endDate, endTime, timeDisplayFmt, locale]);
 
   // Editing the start shifts the end with it, preserving the event's current
   // length (end - start) - so moving the start never leaves the end before it
@@ -327,32 +505,50 @@ export function EventModal({
   };
   const handleStartDateChange = (v: string) => { setStartDate(v); shiftEndKeepingDuration(v, startTime); };
   const handleStartTimeChange = (v: string) => { setStartTime(v); shiftEndKeepingDuration(startDate, v); };
+  // New events go to the account on screen (pim-p2-4): the calendar last
+  // picked there, else its default one. Never a task list (pim-p2-2).
+  const activeLocalAccountId = useAccountStore((s) => s.activeAccountId);
+  const lastEventCalendarIds = useCalendarStore((s) => s.lastEventCalendarIds);
   const [calendarId, setCalendarId] = useState<string>(() => {
     if (event?.calendarIds) return getPrimaryCalendarId(event) || calendars[0]?.id || "";
-    if (defaultCalendarId && calendars.some(c => c.id === defaultCalendarId)) return defaultCalendarId;
-    const defaultCal = calendars.find(c => c.isDefault);
+    const targets = eventTargets(calendars, isSubscriptionCalendar);
+    if (defaultCalendarId && targets.some(c => c.id === defaultCalendarId)) return defaultCalendarId;
     // Never default new events into a subscription / read-only calendar (#762).
-    return defaultCal?.id
-      || calendars.find(c => canCreateEventsIn(c, isSubscriptionCalendar))?.id
+    return preferredTarget(targets, activeLocalAccountId, lastEventCalendarIds)?.id
       || calendars[0]?.id || "";
   });
 
-  // Calendars offered as create/move targets: writable, non-subscription, plus
-  // the event's current calendar so an in-place edit never blanks the select.
+  // Calendars offered as create/move targets: writable, non-subscription,
+  // holding events (a task list never shows in the grid, so an event saved
+  // there seemed lost, pim-p2-2), plus the event's current calendar so an
+  // in-place edit never blanks the select.
+  // An existing event moves only within its own login: the update goes to
+  // that login's server, which doesn't know another login's calendar ids.
+  const eventLogin = useMemo(() => {
+    const primary = event?.calendarIds ? getPrimaryCalendarId(event) : undefined;
+    return primary ? { known: true, login: calendars.find(c => c.id === primary)?.localAccountId, primary } : { known: false, login: undefined, primary: undefined };
+  }, [event, calendars]);
   const selectableCalendars = useMemo(
-    () => calendars.filter(c => canCreateEventsIn(c, isSubscriptionCalendar) || c.id === calendarId),
-    [calendars, isSubscriptionCalendar, calendarId]
+    () => eventTargets(calendars, isSubscriptionCalendar, eventLogin.primary)
+      .filter(c => !eventLogin.known || c.localAccountId === eventLogin.login),
+    [calendars, isSubscriptionCalendar, eventLogin]
   );
+  // Only the calendar's owner sets an event's privacy (Stalwart answers a
+  // sharee's change with forbidden), so a shared calendar offers no field.
+  const privacyEditable = calendars.find((c) => c.id === calendarId)?.isShared !== true;
   const [recurrence, setRecurrence] = useState<RecurrenceOption>(() => {
-    if (!event?.recurrenceRules?.length) return "none";
-    const rule = event.recurrenceRules[0];
+    if (!seed?.recurrenceRules?.length) return "none";
+    const rule = seed.recurrenceRules[0];
     return isSimpleRecurrenceRule(rule) ? (rule.frequency as RecurrenceOption) : "custom";
   });
   const [customRule, setCustomRule] = useState<CalendarRecurrenceRule | null>(() => {
-    if (!event?.recurrenceRules?.length) return null;
-    const rule = event.recurrenceRules[0];
+    if (!seed?.recurrenceRules?.length) return null;
+    const rule = seed.recurrenceRules[0];
     return isSimpleRecurrenceRule(rule) ? null : rule;
   });
+  // The recurrence the editor opened with: a rule the user did not touch is
+  // no change, however the server spells it.
+  const initialRecurrenceRef = useRef({ recurrence, customRule });
   const [showRecurrenceEditor, setShowRecurrenceEditor] = useState(false);
   // Dropdown value to restore when the custom editor is cancelled without a saved rule.
   const recurrenceBeforeCustomRef = useRef<RecurrenceOption>("none");
@@ -374,73 +570,241 @@ export function EventModal({
     () => (customRule ? buildRecurrenceSummary(customRule, t, locale) : null),
     [customRule, t, locale]
   );
-  const preservedAlertsRef = useRef<Record<string, CalendarEventAlert>>({});
-  const [alertRows, setAlertRows] = useState<AlertRow[]>(() => {
-    if (!event?.alerts) return [];
-    const rows: AlertRow[] = [];
-    for (const [id, alert] of Object.entries(event.alerts)) {
-      // Preserve alerts we can't represent in this UI (absolute triggers,
-      // email actions, offsets with non-canonical shapes) so they survive a save.
-      if (alert.trigger["@type"] !== "OffsetTrigger" || alert.action !== "display") {
-        preservedAlertsRef.current[id] = alert;
-        continue;
-      }
-      const row = offsetToAlertRow(alert.trigger.offset);
-      if (!row) {
-        preservedAlertsRef.current[id] = alert;
-        continue;
-      }
-      rows.push(row);
+  // A new event starts on the calendar's default alerts.
+  const [useDefaultAlerts, setUseDefaultAlerts] = useState(() => (seed ? seed.useDefaultAlerts === true : true));
+  // Alerts the rows can't represent (absolute triggers, offsets after the
+  // start or relative to the end) are kept here so they survive a save.
+  const [initialAlerts] = useState(() =>
+    seed && !seed.useDefaultAlerts ? alertRowsOf(seed.alerts) : { rows: [], preserved: {} }
+  );
+  const [preservedAlerts, setPreservedAlerts] = useState<Record<string, CalendarEventAlert>>(initialAlerts.preserved);
+  const [alertRows, setAlertRows] = useState<AlertRow[]>(initialAlerts.rows);
+
+  // Set once "Use calendar defaults" is clicked: from then on the event takes
+  // the calendar's current defaults, not the copy it stored.
+  const [refreshDefaults, setRefreshDefaults] = useState(false);
+
+  // What defaults mode stands for. Stalwart copies the calendar's defaults
+  // into an event only when it is created, so an existing event that stays
+  // in its calendar and keeps its all-day state shows the copy it stored;
+  // otherwise the selected calendar's current defaults apply.
+  const defaultAlerts = useMemo(() => {
+    if (
+      !refreshDefaults &&
+      event?.useDefaultAlerts &&
+      event.alerts && Object.keys(event.alerts).length > 0 &&
+      getPrimaryCalendarId(event) === calendarId &&
+      !!event.showWithoutTime === allDay
+    ) {
+      return event.alerts;
     }
-    return rows;
-  });
+    return getCalendarDefaultAlerts(calendars.find((c) => c.id === calendarId), allDay);
+  }, [refreshDefaults, event, calendars, calendarId, allDay]);
 
-  const addAlertRow = useCallback(() => {
-    setAlertRows((prev) => [...prev, newAlertRow(10, "minutes")]);
-  }, []);
-  const updateAlertRow = useCallback((id: string, patch: Partial<Omit<AlertRow, "id">>) => {
-    setAlertRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-  }, []);
-  const removeAlertRow = useCallback((id: string) => {
-    setAlertRows((prev) => prev.filter((r) => r.id !== id));
-  }, []);
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const customizeAlerts = useCallback(() => {
+    const { rows, preserved } = alertRowsOf(defaultAlerts);
+    setAlertRows(rows);
+    setPreservedAlerts(preserved);
+    setUseDefaultAlerts(false);
+  }, [defaultAlerts]);
   const [isSaving, setIsSaving] = useState(false);
+  // Set synchronously, so a second save in the same tick is refused too.
+  const savingRef = useRef(false);
 
-  const [attendees, setAttendees] = useState<{ name: string; email: string }[]>(() => {
-    if (!event?.participants) return [];
+  // The attendees the editor opened with: a save for every occurrence of a
+  // series applies only those the user added or removed.
+  const [initialAttendees] = useState<EditorAttendee[]>(() => {
+    if (!seed?.participants) return [];
+    // A copy is the user's own event: everyone else is invited, its old
+    // organizer too, and the user isn't a guest of it.
+    if (!event) {
+      const mine = new Set(currentUserEmails.map((e) => e.toLowerCase()));
+      return existingParticipants.reduce<EditorAttendee[]>((acc, p) => {
+        const key = p.email.trim().toLowerCase();
+        if (!key || mine.has(key)) return acc;
+        mine.add(key);
+        acc.push({ name: p.name, email: p.email.trim(), ...(p.optional ? { optional: true } : {}) });
+        return acc;
+      }, []);
+    }
     // Never seed the invite list with the organizer or with a repeated address:
     // handleSave writes the organizer separately, so either would round-trip
-    // into a duplicate entry every time the event is saved (#731).
+    // into a duplicate entry every time the event is saved (#731). The
+    // organizer is the event's own, or the user for an event without one -
+    // not the user as such: a sharee who attends the owner's meeting stays
+    // on its list.
     const excluded = new Set<string>();
-    if (userIsOrganizer && currentUserEmails[0]) {
-      excluded.add(currentUserEmails[0].toLowerCase());
+    const organizerAddress = (event && eventOrganizer(event)?.email) || (userIsOrganizer ? currentUserEmails[0] : '');
+    if (organizerAddress) {
+      excluded.add(organizerAddress.toLowerCase());
     }
     return existingParticipants
       .filter(p => !p.isOrganizer)
-      .reduce<{ name: string; email: string }[]>((acc, p) => {
+      .reduce<EditorAttendee[]>((acc, p) => {
         const key = p.email.trim().toLowerCase();
         if (!key || excluded.has(key)) return acc;
         excluded.add(key);
-        acc.push({ name: p.name, email: p.email.trim() });
+        acc.push({ name: p.name, email: p.email.trim(), ...(p.optional ? { optional: true } : {}) });
         return acc;
       }, []);
   });
+  const [attendees, setAttendees] = useState<EditorAttendee[]>(initialAttendees);
   const [sendInvitations, setSendInvitations] = useState(true);
+
+  // In another person's or a group's calendar the user may write to, the
+  // user organizes for its owner (#1761): the owner is the organizer and the
+  // user's address goes in sentBy, as a delegate answers for them (#634).
+  const authClient = useAuthStore((s) => s.client);
+  const targetCalendar = calendars.find((c) => c.id === calendarId);
+  const targetShared = !!targetCalendar?.isShared && !!targetCalendar.myRights?.mayWriteAll;
+  const calendarOwner = useAccountOwner(authClient, targetShared ? targetCalendar?.accountId ?? null : null, targetCalendar?.accountName);
+
+  // Files attached to the event (#1597). Removed ones and newly picked ones
+  // only change the event on save; the picked files are uploaded then, into
+  // the account the event is saved to. Adding is offered only where the
+  // server keeps a link to an uploaded file (Stalwart 1.0); 0.16 drops it.
+  const attachments = useMemo(() => (event ? eventAttachments(event) : []), [event]);
+  const [removedAttachments, setRemovedAttachments] = useState<string[]>([]);
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const keptAttachments = useMemo(
+    () => attachments.filter((a) => !removedAttachments.includes(a.key)),
+    [attachments, removedAttachments],
+  );
+  const downloadAttachment = useEventAttachmentDownload(event);
+  const attachTarget = attachmentAccount(authClient, event ?? targetCalendar);
+  const canAttachFiles = !!attachTarget?.client.supportsCalendarBlobLinks?.(attachTarget.accountId);
+  const attachInputRef = useRef<HTMLInputElement>(null);
+  const handlePickAttachments = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    const max = attachTarget?.client.getMaxSizeUpload() ?? 0;
+    const fitting = files.filter((file) => {
+      if (max > 0 && file.size > max) {
+        toast.error(t("attachments.too_large", { name: file.name, max: formatFileSize(max) }));
+        return false;
+      }
+      return true;
+    });
+    if (fitting.length) setPendingAttachments((p) => [...p, ...fitting.map((file) => ({ id: generateUUID(), file }))]);
+  }, [attachTarget, t]);
+  const ownerOrganizer = useMemo<OrganizerOnBehalf | null>(() => {
+    if (!targetShared || !calendarOwner) return null;
+    const mine = new Set(currentUserEmails.map((e) => e.trim().toLowerCase()));
+    // A person's own calendar seen through a share of their own: nothing to choose.
+    if (!calendarOwner.isGroup && calendarOwner.emails.some((e) => mine.has(e))) return null;
+    const delegate = currentUserEmails[0]?.trim();
+    return {
+      name: calendarOwner.name,
+      email: calendarOwner.emails[0],
+      ...(!calendarOwner.isGroup && delegate ? { sentBy: `mailto:${delegate}` } : {}),
+    };
+  }, [targetShared, calendarOwner, currentUserEmails]);
+  // Only an event without an organizer gets one: an existing meeting keeps its own.
+  const eventHasOrganizer = !!event && !!eventOrganizer(event);
+  const [organizeAsOwner, setOrganizeAsOwner] = useState(true);
+  const offerOrganizerChoice = !!ownerOrganizer && !eventHasOrganizer && userIsOrganizer && attendees.length > 0;
+  // The organizer the save writes for someone else: the owner picked above,
+  // or the owner who already organizes the event (its sentBy follows the
+  // user who changes it).
+  const organizerOnBehalf = useMemo<OrganizerOnBehalf | undefined>(() => {
+    if (!ownerOrganizer) return undefined;
+    if (!eventHasOrganizer) return organizeAsOwner ? ownerOrganizer : undefined;
+    const current = eventOrganizer(event!)?.email.trim().toLowerCase();
+    return current && calendarOwner?.emails.includes(current) ? { ...ownerOrganizer, email: eventOrganizer(event!)!.email } : undefined;
+  }, [ownerOrganizer, eventHasOrganizer, organizeAsOwner, event, calendarOwner]);
   const participantInputRef = useRef<ParticipantInputHandle>(null);
 
-  // The event window the attendees' free/busy is checked against. Parsed in
-  // local time like the save path; an all-day event spans its whole days.
+  // What the form holds against what it opened with: a form with changes
+  // asks before X, Cancel or Escape drop them (R5).
+  const formState = useMemo(() => ({
+    title, description, location, virtualLocation, startDate, startTime, endDate, endTime, allDay, timeZone,
+    calendarId, recurrence, customRule, useDefaultAlerts, alertRows, preservedAlerts, attendees, sendInvitations,
+    freeBusyStatus, privacy, status, color, removedAttachments, pendingAttachments: pendingAttachments.map((p) => p.id),
+  }), [title, description, location, virtualLocation, startDate, startTime, endDate, endTime, allDay, timeZone,
+    calendarId, recurrence, customRule, useDefaultAlerts, alertRows, preservedAlerts, attendees, sendInvitations,
+    freeBusyStatus, privacy, status, color, removedAttachments, pendingAttachments]);
+  const [initialForm] = useState(formState);
+  const isDirty = mode === "edit" && JSON.stringify(formState) !== JSON.stringify(initialForm);
+  useEffect(() => { onDirtyChange?.(isDirty); }, [isDirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  const resetForm = useCallback(() => {
+    const f = initialForm;
+    setTitle(f.title); setDescription(f.description); setLocation(f.location); setVirtualLocation(f.virtualLocation);
+    setStartDate(f.startDate); setStartTime(f.startTime); setEndDate(f.endDate); setEndTime(f.endTime); setAllDay(f.allDay);
+    setTimeZone(f.timeZone); setShowZonePicker(false);
+    setRemovedAttachments(f.removedAttachments); setPendingAttachments([]);
+    setCalendarId(f.calendarId); setRecurrence(f.recurrence); setCustomRule(f.customRule); setShowRecurrenceEditor(false);
+    setUseDefaultAlerts(f.useDefaultAlerts); setAlertRows(f.alertRows); setPreservedAlerts(f.preservedAlerts); setRefreshDefaults(false);
+    setAttendees(f.attendees); setSendInvitations(f.sendInvitations);
+    setFreeBusyStatus(f.freeBusyStatus); setPrivacy(f.privacy); setStatus(f.status); setColor(f.color); showAsPickedRef.current = false;
+  }, [initialForm]);
+
+  const { dialogProps: discardDialogProps, confirm: confirmDiscard } = useConfirmDialog();
+  const askingRef = useRef(false);
+  // Runs `then` at once when nothing would be lost, else after "Discard".
+  const whenDiscarded = useCallback((then: () => void) => {
+    if (!isDirty) { then(); return; }
+    if (askingRef.current) return;
+    askingRef.current = true;
+    void confirmDiscard({
+      title: t("discard.title"),
+      message: t("discard.message"),
+      confirmText: t("discard.confirm"),
+      cancelText: t("discard.keep"),
+      variant: "destructive",
+    }).then((ok) => {
+      askingRef.current = false;
+      if (ok) then();
+    });
+  }, [isDirty, confirmDiscard, t]);
+  const requestClose = useCallback(() => whenDiscarded(onClose), [whenDiscarded, onClose]);
+  // Leaving the form of an existing event goes back to where the user came
+  // from: its summary when that was open, else the grid. The form opened
+  // straight from the event's card or menu (Edit, E) has no summary behind
+  // it; showing one then put the event in the panel and the card at once
+  // (pim-p3-8).
+  const backToView = useCallback(
+    () => (startInEditMode ? requestClose() : whenDiscarded(() => { resetForm(); setMode("view"); })),
+    [startInEditMode, requestClose, whenDiscarded, resetForm],
+  );
+
+  // The event window the attendees' free/busy is checked against. The
+  // fields are a wall clock in the form's zone, as the save path labels
+  // them, not in the browser's; an all-day event spans its whole days.
   const availabilityWindow = useMemo(() => {
+    const zone = fieldZone ?? getEffectiveTimeZone();
+    const instant = (value: string) => {
+      const wall = parseLocalDateTime(value);
+      if (!wall) return null;
+      const date = fromWallClock(wall, zone);
+      return Number.isNaN(date.getTime()) ? null : date;
+    };
     const startStr = allDay ? `${startDate}T00:00:00` : `${startDate}T${startTime || "00:00"}:00`;
     const endStr = allDay ? `${endDate}T23:59:59` : `${endDate}T${endTime || "00:00"}:00`;
-    const start = startDate ? new Date(startStr) : null;
-    const end = endDate ? new Date(endStr) : null;
     return {
-      start: start && !Number.isNaN(start.getTime()) ? start : null,
-      end: end && !Number.isNaN(end.getTime()) ? end : null,
+      start: startDate ? instant(startStr) : null,
+      end: endDate ? instant(endStr) : null,
     };
-  }, [startDate, startTime, endDate, endTime, allDay]);
+  }, [startDate, startTime, endDate, endTime, allDay, fieldZone]);
+
+  // An existing event's own time, as saved: Suggest times doesn't count it
+  // as busy (the attendees who have it in their calendar show it so).
+  const savedWindow = useMemo(() => (event?.start && !event.showWithoutTime
+    ? { start: fromDisplayDate(getEventStartDate(event)), end: fromDisplayDate(getEventEndDate(event)) }
+    : null), [event]);
+
+  // A suggested slot moves the event there; the fields are a wall clock in
+  // the form's zone, so the instants are turned back into one.
+  const handlePickSlot = useCallback((slot: { start: Date; end: Date }) => {
+    const zone = fieldZone ?? getEffectiveTimeZone();
+    const from = toZonedDisplayDate(slot.start, zone);
+    const to = toZonedDisplayDate(slot.end, zone);
+    setStartDate(formatDateInput(from));
+    setStartTime(formatTimeInput(from));
+    setEndDate(formatDateInput(to));
+    setEndTime(formatTimeInput(to));
+  }, [fieldZone]);
 
   // Plugin transform: collect conflict warnings for the current event form.
   // Re-runs (debounced) whenever fields that affect scheduling change.
@@ -460,24 +824,151 @@ export function EventModal({
           location,
           virtualLocation,
           calendarId,
+          uid: event?.uid,
+          attendees: attendees.map((a) => a.email),
         },
       });
       if (!cancelled) setPluginConflictWarnings(warnings);
     }, 250);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [title, description, startDate, startTime, endDate, endTime, allDay, location, virtualLocation, calendarId]);
+  }, [title, description, startDate, startTime, endDate, endTime, allDay, location, virtualLocation, calendarId, event?.uid, attendees]);
 
-  // Report live preview to parent for grid outline
+  // Loaded events that share the form's time (#1685): a notice, not a
+  // block. A free event takes no time, so it overlaps nothing.
+  const userEmailsForEvent = useEventUserEmails(currentUserEmails);
+  const overlaps = useMemo(() => {
+    if (mode !== "edit" || freeBusyStatus === "free" || !overlapEvents?.length) return [];
+    let window: { start: Date; end: Date; allDay: boolean };
+    if (allDay) {
+      const start = new Date(`${startDate}T00:00:00`);
+      const last = new Date(`${endDate}T00:00:00`);
+      window = { start, end: addDays(last < start ? start : last, 1), allDay: true };
+    } else {
+      // The fields are a wall clock in the form's zone, as for the grid preview.
+      const start = zoneWallToDisplay(new Date(`${startDate}T${startTime || "00:00"}:00`), fieldZone);
+      const end = zoneWallToDisplay(new Date(`${endDate}T${endTime || "00:00"}:00`), fieldZone);
+      window = { start, end: end < start ? addHours(start, 1) : end, allDay: false };
+    }
+    return findOverlappingEvents(window, overlapEvents, { excludeUid: event?.uid, userEmailsFor: userEmailsForEvent });
+  }, [mode, freeBusyStatus, overlapEvents, allDay, startDate, startTime, endDate, endTime, fieldZone, event?.uid, userEmailsForEvent]);
+  const overlapWarnings = useMemo<ConflictWarning[]>(() => {
+    const formDay = new Date(`${startDate}T00:00:00`);
+    const time = (d: Date) => format(d, timeDisplayFmt);
+    const shown: ConflictWarning[] = overlaps.slice(0, 3).map((other) => {
+      const details: string[] = [];
+      if (!other.showWithoutTime) {
+        const start = getEventStartDate(other);
+        const day = isSameDay(start, formDay) ? "" : `${new Intl.DateTimeFormat(locale, { weekday: "short" }).format(start)} `;
+        details.push(`${day}${time(start)}–${time(getEventEndDate(other))}`);
+      }
+      const otherCalendar = calendars.find((c) => other.calendarIds?.[c.id]);
+      if (otherCalendar) details.push(shownName.calendar(otherCalendar));
+      const otherTitle = other.title || t("events.no_title");
+      return {
+        key: `overlap:${other.id}`,
+        severity: "warning",
+        message: details.length > 0
+          ? t("form.overlap", { title: otherTitle, details: details.join(", ") })
+          : t("form.overlap_plain", { title: otherTitle }),
+      };
+    });
+    if (overlaps.length > 3) {
+      shown.push({ key: "overlap:more", severity: "warning", message: t("form.overlap_more", { count: overlaps.length - 3 }) });
+    }
+    return shown;
+  }, [overlaps, startDate, timeDisplayFmt, locale, calendars, shownName, t]);
+  const conflictWarnings = useMemo(() => [...overlapWarnings, ...pluginConflictWarnings], [overlapWarnings, pluginConflictWarnings]);
+
+  // Plugins hear about an existing event opened for reading once per event,
+  // and about the form each time it opens (new event, or view -> edit).
+  const reportedOpenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!event || mode !== "view" || reportedOpenRef.current === event.id) return;
+    reportedOpenRef.current = event.id;
+    void calendarHooks.onCalendarEventOpen.emit(eventToView(event));
+  }, [event, mode]);
+
+  useEffect(() => {
+    if (mode !== "edit" || calendarFormHooks.onCalendarEventFormOpen.size === 0) return;
+    void calendarFormHooks.onCalendarEventFormOpen.emit({
+      title,
+      description,
+      start: allDay ? `${startDate}T00:00:00` : `${startDate}T${startTime}:00`,
+      end: allDay ? `${endDate}T23:59:59` : `${endDate}T${endTime}:00`,
+      isAllDay: allDay,
+      location,
+      virtualLocation,
+      calendarId,
+      uid: event?.uid,
+      attendees: attendees.map((a) => a.email),
+    });
+    // Only the opening counts; the fields are read as they are at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  // calendar-event-detail: the event as plugins see it, in the read views.
+  const eventDetailProps = useMemo(() => (event ? { event: eventToView(event) } : null), [event]);
+
+  // calendar-event-form: the form's current state in the same shape. Typing
+  // would hand the plugin iframe new props on every key, so the view settles
+  // for half a second first.
+  const formEventView = useMemo<CalendarEventView>(() => {
+    const startStr = allDay ? `${startDate}T00:00:00` : `${startDate}T${startTime || "00:00"}:00`;
+    const start = new Date(startStr);
+    let duration = event?.duration ?? "PT1H";
+    if (!isNaN(start.getTime())) {
+      if (allDay) {
+        const inclusiveEnd = new Date(`${endDate}T00:00:00`);
+        if (!isNaN(inclusiveEnd.getTime())) duration = buildAllDayDuration(start, inclusiveEnd < start ? start : inclusiveEnd);
+      } else {
+        const end = new Date(`${endDate}T${endTime || "00:00"}:00`);
+        if (!isNaN(end.getTime())) duration = buildDuration(start, end);
+      }
+    }
+    const base = event ? eventToView(event) : null;
+    return {
+      id: event?.id ?? "",
+      uid: event?.uid ?? "",
+      calendarId,
+      title,
+      description,
+      start: startStr,
+      duration,
+      timeZone: fieldZone,
+      utcStart: null,
+      utcEnd: null,
+      isAllDay: allDay,
+      location,
+      status: base?.status ?? "confirmed",
+      participants: attendees.map((a) => {
+        const known = base?.participants.find((p) => p.email.toLowerCase() === a.email.toLowerCase());
+        return known ?? { name: a.name, email: a.email, role: "attendee", status: "needs-action" };
+      }),
+      isRecurring: recurrence !== "none",
+      keywords: base?.keywords ?? [],
+    };
+  }, [event, calendarId, title, description, startDate, startTime, endDate, endTime, allDay, fieldZone, location, attendees, recurrence]);
+  const [settledFormEvent, setSettledFormEvent] = useState(formEventView);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledFormEvent(formEventView), 500);
+    return () => clearTimeout(timer);
+  }, [formEventView]);
+  const eventFormProps = useMemo(() => ({ event: settledFormEvent }), [settledFormEvent]);
+
+  // Report live preview to parent for grid outline. The label as a string:
+  // a new `t` on every render would report it again on each.
+  const noTitle = t("events.no_title");
   useEffect(() => {
     if (!onPreviewChange || isEdit) return;
     const startStr = allDay ? `${startDate}T00:00:00` : `${startDate}T${startTime}:00`;
     const endStr = allDay ? `${endDate}T23:59:59` : `${endDate}T${endTime}:00`;
-    const s = new Date(startStr);
-    const e = new Date(endStr);
+    // Where the grid shows it: the fields are on the form's clock.
+    const s = zoneWallToDisplay(new Date(startStr), fieldZone);
+    const e = zoneWallToDisplay(new Date(endStr), fieldZone);
     if (isNaN(s.getTime()) || isNaN(e.getTime())) return;
-    onPreviewChange({ start: s, end: e, title: title || "(No title)", allDay, calendarId });
+    onPreviewChange({ start: s, end: e, title: title || noTitle, allDay, calendarId });
     return () => onPreviewChange(null);
-  }, [startDate, startTime, endDate, endTime, allDay, title, calendarId, isEdit, onPreviewChange]);
+  }, [startDate, startTime, endDate, endTime, allDay, fieldZone, title, noTitle, calendarId, isEdit, onPreviewChange]);
 
   const statusCounts = useMemo(() => {
     if (!event?.participants) return null;
@@ -492,9 +983,20 @@ export function EventModal({
     setAttendees(prev => prev.filter(a => a.email.toLowerCase() !== email.toLowerCase()));
   }, []);
 
+  // Required by default; an optional attendee is told so and doesn't
+  // block a time in Suggest times.
+  const handleToggleOptional = useCallback((email: string) => {
+    setAttendees(prev => prev.map((a) => {
+      if (a.email.toLowerCase() !== email.toLowerCase()) return a;
+      if (a.optional) return { name: a.name, email: a.email };
+      return { ...a, optional: true };
+    }));
+  }, []);
+
   const handleSave = useCallback(async () => {
+    // No title is fine, as in the quick editor: the screen says "(No title)" (pim-p3-12).
     const trimmedTitle = title.trim();
-    if (!trimmedTitle || isSaving) return;
+    if (isSaving || savingRef.current) return;
     if (trimmedTitle.length > 500 || description.trim().length > 10000 || location.trim().length > 500) {
       // This guard returned silently, so a rejected save was indistinguishable from a dead
       // button. The fields also enforce their limits via maxLength, so this is a backstop —
@@ -512,6 +1014,9 @@ export function EventModal({
 
     const start = allDay ? parseISO(startStr) : new Date(startStr);
     let duration: string;
+    // The last day of an all-day event, the end of a timed one.
+    let end: Date;
+    let timedWhen: { start: Date; end: Date } | undefined;
 
     if (allDay) {
       let inclusiveEnd = new Date(`${endDate}T00:00:00`);
@@ -519,18 +1024,34 @@ export function EventModal({
         inclusiveEnd = new Date(start);
       }
       duration = buildAllDayDuration(start, inclusiveEnd);
+      end = inclusiveEnd;
     } else {
-      const endStr = `${endDate}T${endTime}:00`;
-      let end = new Date(endStr);
-      if (end <= start) {
-        end = new Date(start.getTime() + 3600000);
+      // Clock fields, not Dates: see wallFields.
+      const startWall = wallFields(startDate, startTime);
+      let endWall = wallFields(endDate, endTime);
+      // An end at or before the start becomes the default length - but an
+      // event that lasts no time (a deadline, a reminder) keeps doing so.
+      const lastedNoTime = !!event && !event.showWithoutTime
+        && getEventEndDate(event).getTime() === getEventStartDate(event).getTime();
+      const order = compareWall(endWall, startWall);
+      if (order < 0 || (order === 0 && !lastedNoTime)) {
+        endWall = addToWall(startWall, eventLengthMs(defaultEventLength));
       }
-      duration = buildDuration(start, end);
+      // Exact time in the event's zone, not the browser's.
+      duration = buildDuration(new Date(0), new Date(Math.max(0, zoneWallDurationMs(startWall, endWall, timeZone))));
+      // The fields are the wall clock in the form's zone: the event's own, so
+      // an edit keeps it, or the one the user picked.
+      end = zoneFieldsToDisplay(endWall, timeZone);
+      timedWhen = { start: zoneFieldsToDisplay(startWall, timeZone), end };
     }
 
-    // The form's wall-clock fields are in the user's effective zone (the
-    // grid and prefill are display dates), so label them with that zone.
-    const timeZone = getEffectiveTimeZone();
+    // The editor state below is in display dates, as the rest of the calendar.
+    const when = {
+      allDay,
+      start: allDay ? start : timedWhen!.start,
+      end: allDay ? end : timedWhen!.end,
+    };
+    const timeZoneChanged = !!event && !allDay && timeZone !== initialForm.timeZone;
 
     const trimmedDescription = description.trim();
 
@@ -541,16 +1062,27 @@ export function EventModal({
       timeZone: allDay ? null : timeZone,
       showWithoutTime: allDay,
       calendarIds: { [calendarId]: true },
-      status: "confirmed",
-      freeBusyStatus: "busy",
-      privacy: "public",
+      ...savedStatusFields(event, {
+        freeBusyStatus,
+        privacy: privacyEditable ? privacy : undefined,
+        status: userIsOrganizer ? status : undefined,
+      }),
     };
+    // Sent only when it changed; null goes back to the calendar's colour.
+    if (event ? color !== (event.color || null) : !!color) data.color = color;
 
     // On an existing event the empty string is how a description gets cleared, but
     // sending it on creation writes a `DESCRIPTION:` with nothing after it — which
     // invitation e-mails then render as a "Description" heading over blank space.
-    if (trimmedDescription || event) {
-      data.description = trimmedDescription;
+    // An HTML description the user did not touch stays as it was; one they
+    // edited is saved as the plain text it now is.
+    const keepsHtml = !!seed && isHtmlDescription(seed) && trimmedDescription === eventDescription.trim();
+    if ((trimmedDescription || event) && !keepsHtml) {
+      Object.assign(data, plainDescriptionFields(event, trimmedDescription));
+    } else if (keepsHtml && !event) {
+      // A copy keeps the formatted description it was made from.
+      data.description = seed.description;
+      data.descriptionContentType = seed.descriptionContentType;
     }
 
     if (!event) {
@@ -558,18 +1090,7 @@ export function EventModal({
     }
 
     if (location.trim()) {
-      data.locations = {
-        loc1: {
-          "@type": "Location",
-          name: location.trim(),
-          description: null,
-          locationTypes: null,
-          coordinates: null,
-          timeZone: null,
-          links: null,
-          relativeTo: null,
-        },
-      };
+      data.locations = locationsWithName(location.trim(), seed?.locations);
     } else if (event && event.locations && Object.keys(event.locations).length > 0) {
       data.locations = null;
     }
@@ -598,259 +1119,293 @@ export function EventModal({
       if (event.excludedRecurrenceRules) data.excludedRecurrenceRules = null;
     }
 
-    const builtAlerts: Record<string, CalendarEventAlert> = { ...preservedAlertsRef.current };
-    let alertIdx = 0;
-    for (const row of alertRows) {
-      const offset = alertRowToOffset(row);
-      if (offset === null) continue;
-      let key = `alert${++alertIdx}`;
-      while (key in builtAlerts) key = `alert${++alertIdx}`;
-      builtAlerts[key] = {
-        "@type": "Alert",
-        trigger: { "@type": "OffsetTrigger", offset, relativeTo: "start" },
-        action: "display",
-        acknowledged: null,
-        relatedTo: null,
-      };
-    }
-    if (Object.keys(builtAlerts).length > 0) {
-      data.alerts = builtAlerts;
-    } else if (event && event.alerts && Object.keys(event.alerts).length > 0) {
-      data.alerts = null;
+    if (useDefaultAlerts) {
+      data.useDefaultAlerts = true;
+      // Stalwart copies the calendar's defaults into a new event itself
+      // (sending alerts too would double them), but setting the flag on an
+      // update keeps whatever alerts the event had, so updates carry them.
+      if (event) data.alerts = defaultAlerts ? structuredClone(defaultAlerts) : null;
+    } else {
+      const defaultAlertIds = calendars
+        .filter((c) => c.id === calendarId || event?.calendarIds?.[c.id])
+        .flatMap((c) => [...Object.keys(c.defaultAlertsWithTime ?? {}), ...Object.keys(c.defaultAlertsWithoutTime ?? {})]);
+      Object.assign(data, buildAlertsPatch(event, alertRows, preservedAlerts, defaultAlertIds));
     }
 
-    if (effectiveAttendees.length > 0 && currentUserEmails.length > 0) {
-      const organizerEmail = currentUserEmails[0];
-      // On create there are no existing participants, so a fresh event would
-      // store an empty organizer name — fall back to the contact card.
-      const organizerName =
-        existingParticipants.find(p => p.isOrganizer)?.name || resolveContactName(organizerEmail) || "";
-      data.participants = buildParticipantMap(
-        { name: organizerName, email: organizerEmail },
-        effectiveAttendees
-      ) as Record<string, CalendarParticipant>;
-      // Stalwart (calcard) derives the iCalendar ORGANIZER property solely from
-      // organizerCalendarAddress; without it no ORGANIZER is emitted and iTIP
-      // scheduling is silently skipped (NoSchedulingInfo), so no invites are sent.
-      // The RFC 8984 replyTo property is retired in jscalendarbis and ignored.
-      data.organizerCalendarAddress = `mailto:${organizerEmail}`;
-    } else if (effectiveAttendees.length === 0 && event?.participants) {
-      data.participants = null;
-      // Also clear the retired replyTo that older releases (<= 1.7.6) wrote.
-      data.replyTo = null;
-      data.organizerCalendarAddress = null;
+    // A rule the user did not touch is no change, however the server spells it.
+    const initial = initialRecurrenceRef.current;
+    const ruleChanged = !!event && (recurrence !== initial.recurrence || customRule !== initial.customRule)
+      && !sameRecurrenceRules(event.recurrenceRules, data.recurrenceRules === undefined ? event.recurrenceRules : data.recurrenceRules);
+
+    // Keeps the event's own organizer - an invitation's sender, the exact
+    // address a series is organized under - and the answers of attendees who
+    // stay; the user organizes an event that has no organizer yet. Moved by
+    // the user as its organizer, or given another recurrence, the others are
+    // asked again. The dates are those of the event the editor was opened on
+    // - one occurrence of a series - so a move applies to whichever
+    // occurrences the save covers; a rule changes only with the series, so
+    // on one occurrence it is no move. Someone else's event keeps its
+    // participants as its organizer sent them.
+    if (userIsOrganizer) {
+      Object.assign(data, participantFieldsToSave(event, effectiveAttendees, {
+        userEmail: currentUserEmails[0],
+        userEmails: currentUserEmails,
+        organizer: organizerOnBehalf,
+        resolveName: resolveContactName,
+        rescheduled: !!event && (changesWhen(event, when) || timeZoneChanged || (ruleChanged && !event.recurrenceId)),
+      }));
     }
 
-    const shouldSendScheduling = effectiveAttendees.length > 0 && sendInvitations;
+    // Plugin form-save hook: a handler may refresh form-derived values
+    // (currently the virtual-location link) in the same save that sends
+    // scheduling messages, so invites carry what plugins set here rather
+    // than a stale value from before the save.
+    // The handlers can take seconds (a plugin minting a meeting room), so the
+    // save counts as in flight from here: a second click or Ctrl+Enter must
+    // not start another save, which for a new event would create a second
+    // copy (fresh uid) and send its invitations twice.
+    savingRef.current = true;
     setIsSaving(true);
     try {
-      await onSave(data, shouldSendScheduling);
+      const pluginPatch = await calendarFormHooks.onCalendarEventFormSave.transform<
+        CalendarEventFormSavePatch
+      >(
+        {},
+        {
+          title: trimmedTitle,
+          description: trimmedDescription,
+          start: startStr,
+          end: allDay ? `${endDate}T23:59:59` : `${endDate}T${endTime}:00`,
+          isAllDay: allDay,
+          location,
+          virtualLocation,
+          calendarId,
+          uid: data.uid ?? event?.uid,
+          attendees: effectiveAttendees.map((a) => a.email),
+        },
+      );
+      if (pluginPatch && typeof pluginPatch.virtualLocation === "string") {
+        if (pluginPatch.virtualLocation.trim()) {
+          data.virtualLocations = {
+            vl1: {
+              "@type": "VirtualLocation",
+              name: null,
+              description: null,
+              uri: pluginPatch.virtualLocation.trim(),
+              features: null,
+            },
+          };
+        } else if (event) {
+          data.virtualLocations = null;
+        } else {
+          delete data.virtualLocations;
+        }
+      }
+
+      const shouldSendScheduling = userIsOrganizer && effectiveAttendees.length > 0 && sendInvitations;
+      // Invitations are mail too: newly invited people outside the
+      // organisation get the same confirm as a message (Back keeps the
+      // editor open, nothing saved).
+      if (shouldSendScheduling) {
+        const known = new Set(initialAttendees.map((a) => a.email.trim().toLowerCase()));
+        const invited = effectiveAttendees.map((a) => a.email).filter((email) => email && !known.has(email.trim().toLowerCase()));
+        if (!(await confirmInvitationRecipients(invited))) return;
+      }
+      if (pendingAttachments.length > 0 || removedAttachments.length > 0) {
+        let added: CalendarLink[] = [];
+        if (pendingAttachments.length > 0) {
+          try {
+            if (!attachTarget) throw new Error("Not connected");
+            added = await Promise.all(pendingAttachments.map(async ({ file }) => attachmentLink(
+              await attachTarget.client.uploadBlob(file, { accountId: attachTarget.accountId, noHold: true }),
+              file.name,
+            )));
+          } catch {
+            toast.error(t("attachments.upload_failed"));
+            return;
+          }
+        }
+        const links = linksWithAttachmentChanges(event?.links, removedAttachments, added);
+        if (links !== undefined) data.links = links;
+      }
+      await onSave(data, shouldSendScheduling, {
+        initialAttendees,
+        attendees: effectiveAttendees,
+        when,
+        ruleChanged,
+        ...(timeZoneChanged ? { timeZoneChanged } : {}),
+        ...(organizerOnBehalf ? { organizer: organizerOnBehalf } : {}),
+      });
     } finally {
+      savingRef.current = false;
       setIsSaving(false);
     }
-  }, [title, description, location, virtualLocation, startDate, startTime, endDate, endTime, allDay, calendarId, recurrence, customRule, alertRows, attendees, sendInvitations, currentUserEmails, existingParticipants, resolveContactName, event, onSave, isSaving, t]);
+  }, [title, description, location, virtualLocation, startDate, startTime, endDate, endTime, allDay, timeZone, initialForm, calendarId, calendars, recurrence, customRule, useDefaultAlerts, defaultAlerts, alertRows, preservedAlerts, attendees, initialAttendees, sendInvitations, freeBusyStatus, privacy, privacyEditable, status, color, currentUserEmails, userIsOrganizer, organizerOnBehalf, resolveContactName, event, seed, eventDescription, onSave, isSaving, defaultEventLength, pendingAttachments, removedAttachments, attachTarget, t]);
 
-  const handleRsvp = useCallback((status: CalendarParticipant['participationStatus']) => {
-    if (!event || !userParticipantId || !onRsvp) return;
-    onRsvp(event.id, userParticipantId, status);
+  // The user's own answer, and the owner's in a calendar shared with them
+  // (lib/calendar-delegate.ts).
+  const eventCalendar = useMemo(
+    () => (event ? calendars.find((c) => event.calendarIds?.[c.id]) ?? null : null),
+    [event, calendars],
+  );
+  const answerView = useAnswerView(event ?? null, eventCalendar, currentUserEmails, canRsvp && !!userParticipantId);
+  const handleAnswer = useCallback((target: AnswerTarget, status: CalendarParticipant['participationStatus']) => {
+    if (!onRsvp) return;
+    onRsvp(target.eventId, target.participantId, status, target.sentBy);
     onClose();
-  }, [event, userParticipantId, onRsvp, onClose]);
+  }, [onRsvp, onClose]);
 
   const handleDuplicate = useCallback(() => {
     if (!event || !onDuplicate) return;
-    onDuplicate(buildDuplicateEventData(event));
+    onDuplicate(event);
   }, [event, onDuplicate]);
 
-  const modalRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  const initialFocusTarget = useCallback(
+    (): HTMLElement | null => (mode === "edit" ? titleRef.current : primaryRef.current),
+    [mode],
+  );
+  // Full screen on the phone, or expanded on a wide screen: a modal that
+  // holds the focus.
+  const isModal = !!isMobile || expanded;
+  const modalRef = useFocusTrap({ isActive: isModal, initialFocus: initialFocusTarget });
 
+  // Beside the grid on wide screens: the focus moves in on open and with
+  // each switch between summary and form, and goes back on close.
+  useEffect(() => {
+    if (isMobile) return;
+    initialFocusTarget()?.focus();
+  }, [isMobile, initialFocusTarget]);
+  useEffect(() => {
+    if (isMobile) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      const active = document.activeElement;
+      if (opener?.isConnected && (!active || active === document.body)) opener.focus();
+    };
+  }, [isMobile]);
+
+  const saveRef = useRef(handleSave);
+  useLayoutEffect(() => {
+    saveRef.current = handleSave;
+  });
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (askingRef.current) return;
+        // Expanded first goes back to the sheet, as the composer's full screen does.
+        if (expanded && onToggleExpand) {
+          onToggleExpand();
+          return;
+        }
         if (mode === "edit" && isEdit) {
-          setMode("view");
+          backToView();
         } else {
-          onClose();
+          requestClose();
         }
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
         e.preventDefault();
-        if (canEditBody) handleSave();
+        // A time field hands on its typed time on this Enter, and React
+        // renders it in a microtask queued before this one: save after that,
+        // not with the time from before it.
+        if (canEditBody) queueMicrotask(() => void saveRef.current());
       }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose, handleSave, canEditBody, mode, isEdit]);
-
-  useEffect(() => {
-    const modal = modalRef.current;
-    if (!modal) return;
-    const focusableEls = modal.querySelectorAll<HTMLElement>(
-      'input, select, textarea, button, [tabindex]:not([tabindex="-1"])'
-    );
-    const firstEl = focusableEls[0];
-    const lastEl = focusableEls[focusableEls.length - 1];
-
-    const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Tab") return;
-      if (e.shiftKey && document.activeElement === firstEl) {
-        e.preventDefault();
-        lastEl?.focus();
-      } else if (!e.shiftKey && document.activeElement === lastEl) {
-        e.preventDefault();
-        firstEl?.focus();
-      }
-    };
-    modal.addEventListener("keydown", handler);
-    firstEl?.focus();
-    return () => modal.removeEventListener("keydown", handler);
-  }, []);
+  }, [requestClose, backToView, canEditBody, mode, isEdit, expanded, onToggleExpand]);
 
   const hasParticipants = attendees.length > 0 || (event?.participants && Object.keys(event.participants).length > 0);
 
-  if (rsvpMode && event) {
-    const startD = getEventStartDate(event);
-    const endD = getEventEndDate(event);
-    const locationName = event.locations ? Object.values(event.locations)[0]?.name : null;
-    const participants = getParticipantList(event, { resolveName: resolveContactName });
+  // Wide screens only: the phone's editor fills the screen already.
+  const expandButton = onToggleExpand && !isMobile ? (
+    <IconButton
+      label={expanded ? t("form.restore_size") : t("form.expand")}
+      onClick={onToggleExpand}
+      className="flex-shrink-0 text-muted-foreground"
+      data-testid="event-editor-expand"
+    >
+      {expanded ? <Minimize2 /> : <Maximize2 />}
+    </IconButton>
+  ) : null;
 
-    return (
-      <div ref={modalRef} role="dialog" aria-modal={isMobile || undefined} aria-label={event.title || t("events.no_title")} className={isMobile ? mobileRootClass : "flex flex-col h-full bg-background"}>
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border flex-shrink-0">
-          <h2 className="text-lg font-semibold truncate">{event.title || t("events.no_title")}</h2>
-          <button onClick={onClose} className="p-1.5 rounded-md hover:bg-muted transition-colors duration-150 text-muted-foreground hover:text-foreground" aria-label={t("form.cancel")}>
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto">
-          <div className="px-6 py-4 space-y-3">
-            <div className="flex items-start gap-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 px-4 py-3">
-              <CalendarDays className="w-5 h-5 text-blue-600 dark:text-blue-400 mt-0.5 flex-shrink-0" />
-              <div className="text-sm">
-                <p className="font-medium text-blue-900 dark:text-blue-200">
-                  {t("participants.invited_by", { name: organizerInfo?.name || organizerInfo?.email || t("participants.organizer") })}
-                </p>
-                <p className="text-blue-700 dark:text-blue-400 mt-0.5">
-                  {t("participants.respond_below")}
-                </p>
-              </div>
-            </div>
-
-            {(() => {
-              const displayEnd = getEventDisplayEndDate(event);
-              const multiDay = !isSameDay(startD, displayEnd);
-              if (multiDay && event.showWithoutTime) {
-                return (
-                  <div className="text-sm">
-                    <div className="font-medium">{formatEventDate(startD)} –</div>
-                    <div className="font-medium">{formatEventDate(displayEnd)}</div>
-                  </div>
-                );
-              }
-              if (multiDay) {
-                return (
-                  <div className="text-sm">
-                    <div>
-                      <span className="font-medium">{formatEventDate(startD)}</span>
-                      <span className="text-muted-foreground ms-2">{format(startD, timeDisplayFmt)}</span>
-                    </div>
-                    <div>
-                      <span className="font-medium">{formatEventDate(endD)}</span>
-                      <span className="text-muted-foreground ms-2">{format(endD, timeDisplayFmt)}</span>
-                    </div>
-                  </div>
-                );
-              }
-              return (
-                <div className="text-sm">
-                  <span className="font-medium">{formatEventDate(startD)}</span>
-                  {!event.showWithoutTime && (
-                    <span className="text-muted-foreground ms-2">
-                      {format(startD, timeDisplayFmt)} – {format(endD, timeDisplayFmt)}
-                    </span>
-                  )}
-                </div>
-              );
-            })()}
-
-            {event.description && (
-              <p className="text-sm text-muted-foreground whitespace-pre-line break-words">
-                <LinkifiedText text={event.description} />
-              </p>
-            )}
-
-            {locationName && (
-              <p className="text-sm text-muted-foreground">{locationName}</p>
-            )}
-
-            {participants.length > 0 && (
-              <div className="space-y-1">
-                <div className="flex items-center gap-1.5 text-sm font-medium">
-                  <Users className="w-4 h-4" />
-                  {t("participants.title")}
-                </div>
-                <div className="space-y-1 ps-5">
-                  {participants.map(p => (
-                    <div key={p.id} className="flex items-center justify-between text-sm">
-                      <span className="truncate">
-                        {p.name || p.email}
-                        {p.isOrganizer && (
-                          <span className="text-muted-foreground ms-1">({t("participants.organizer").toLowerCase()})</span>
-                        )}
-                      </span>
-                      <StatusBadge status={p.status} t={t} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="px-6 py-4 border-t border-border flex-shrink-0">
-          <RsvpBar status={userCurrentStatus} onRespond={handleRsvp} t={t} />
-        </div>
-      </div>
-    );
-  }
-
-  // View mode: read-only display of event details with Edit button
-  if (mode === "view" && event) {
+  // View mode: read-only display of event details with Edit button. An
+  // invitation the user can only answer is shown by the same view, with a
+  // banner on top and the answer buttons below - one layout for every event,
+  // like the card's.
+  if ((mode === "view" || rsvpMode) && event) {
     const startD = getEventStartDate(event);
     const durMin = parseDuration(event.duration);
     const endD = getEventEndDate(event);
-    const locationName = event.locations ? Object.values(event.locations)[0]?.name || null : null;
-    const virtualLoc = event.virtualLocations ? Object.values(event.virtualLocations)[0]?.uri || null : null;
+    const locationName = primaryLocationName(event) ?? null;
+    // Invitations (Teams above all) leave virtualLocations empty and bury the
+    // join URL in the description; it counts as the meeting link anyway.
+    const meeting = findMeetingLink(event);
+    const virtualLoc = meeting?.uri ?? null;
+    const locationHref = locationName
+      ? (() => { const action = locationAction(locationName, meeting); return action.kind === "url" ? action.uri : mapsUrl(action.query); })()
+      : null;
     const viewParticipants = getParticipantList(event, { resolveName: resolveContactName });
     const recurrenceLabel = getRecurrenceLabel(event, t, locale);
-    const alertLabel = getAlertLabel(event, t);
+    const alertLabel = formatEventAlertsLabel(event, calendars, t);
     const eventCalendar = calendars.find(c => event.calendarIds[c.id]);
-    const color = getEventColor(event, eventCalendar);
+    const color = paint(getEventColor(event, eventCalendar));
+    // An event on another zone's clock shows its own times too (pim-2).
+    const zoned = eventZonedTimes(event, startD, endD);
+    const zonedText = zoned ? zonedTimesText(zoned, startD, endD, timeDisplayFmt, locale) : null;
+
+    const viewClose = (
+      <IconButton label={tCommon("close")} onClick={onClose} className="flex-shrink-0 mt-0.5 text-muted-foreground">
+        <X />
+      </IconButton>
+    );
+    const viewExpand = expandButton && <span className="mt-0.5 flex-shrink-0">{expandButton}</span>;
 
     return (
-      <div ref={modalRef} role="dialog" aria-modal={isMobile || undefined} aria-label={event.title || t("events.no_title")} className={isMobile ? mobileRootClass : "flex flex-col h-full bg-background"}>
+      <div ref={modalRef} role="dialog" aria-modal={isModal || undefined} aria-label={event.title || t("events.no_title")} className={isMobile ? mobileRootClass : "flex flex-col h-full bg-background"}>
         {/* Color accent bar */}
         <div className="h-1 w-full flex-shrink-0" style={{ backgroundColor: color }} />
 
         {/* Header */}
-        <div className="flex items-start justify-between gap-2 px-6 py-4 border-b border-border flex-shrink-0">
+        <div ref={setHeader} data-window-top-row="" className="flex items-start justify-between gap-2 px-6 py-4 border-b border-border flex-shrink-0">
+          {closeFirst && viewClose}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: color }} />
-              <h2 className="text-lg font-semibold truncate">{event.title || t("events.no_title")}</h2>
+              <h2 className="text-lg font-semibold truncate" title={event.title || t("events.no_title")}>{event.title || t("events.no_title")}</h2>
             </div>
             {eventCalendar && (
-              <p className="text-xs text-muted-foreground mt-0.5 ps-[18px]">{eventCalendar.name}</p>
+              <p className="text-xs text-muted-foreground mt-0.5 ps-[18px]">{shownName.calendar(eventCalendar)}</p>
             )}
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-md hover:bg-muted transition-colors duration-150 flex-shrink-0 mt-0.5 text-muted-foreground hover:text-foreground" aria-label={t("form.cancel")}>
-            <X className="w-5 h-5" />
-          </button>
+          {onMore && (
+            <IconButton label={t("toolbar.more")} aria-haspopup="menu" className="flex-shrink-0 mt-0.5" onClick={(e) => onMore(e.currentTarget)}>
+              <MoreVertical />
+            </IconButton>
+          )}
+          {viewExpand}
+          {!closeFirst && viewClose}
         </div>
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto">
           <div className="px-6 py-4 space-y-3">
+            {rsvpMode && (
+            <div className="flex items-start gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-3">
+              <CalendarDays className="w-5 h-5 text-primary mt-0.5 flex-shrink-0" />
+              <div className="text-sm">
+                <p className="font-medium text-foreground">
+                  {t("participants.invited_by", { name: organizerInfo?.name || organizerInfo?.email || t("participants.organizer") })}
+                </p>
+                <p className="text-muted-foreground mt-0.5">
+                  {t("participants.respond_below")}
+                </p>
+              </div>
+            </div>
+            )}
+
             {/* Date & Time */}
             <div className="flex items-start gap-2.5">
               <Clock className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
@@ -861,8 +1416,10 @@ export function EventModal({
                   if (multiDay && event.showWithoutTime) {
                     return (
                       <>
-                        <div className="font-medium text-foreground">{formatEventDate(startD)} –</div>
-                        <div className="font-medium text-foreground">{formatEventDate(displayEnd)}</div>
+                        {/* One range as the language writes it (pim-13). */}
+                        <div className="font-medium text-foreground">
+                          {formatDateRangeLabel(startD, displayEnd, { weekday: "short", day: "numeric", month: "short", year: "numeric" })}
+                        </div>
                         <div className="text-muted-foreground">{t("events.all_day")}</div>
                       </>
                     );
@@ -883,8 +1440,13 @@ export function EventModal({
                           </span>
                         </div>
                         <div className="text-muted-foreground text-xs">
-                          ({formatDurationDisplay(durMin)})
+                          ({formatDurationDisplay(durMin, locale)})
                         </div>
+                        {zoned && zonedText && (
+                          <div className="text-muted-foreground text-xs" data-testid="event-zone-times">
+                            {tEvent("zone_only", { times: zonedText.times, zone: zoned.zone })}
+                          </div>
+                        )}
                       </>
                     );
                   }
@@ -895,10 +1457,14 @@ export function EventModal({
                       </span>
                       {event.showWithoutTime ? (
                         <span className="text-muted-foreground ms-1.5">{t("events.all_day")}</span>
+                      ) : zoned && zonedText ? (
+                        <div className="text-muted-foreground" data-testid="event-zone-times">
+                          {tEvent("zone_times", { times: zonedText.times, zone: zoned.zone, local: zonedText.local })}
+                        </div>
                       ) : (
                         <div className="text-muted-foreground">
                           {format(startD, timeDisplayFmt)} – {format(endD, timeDisplayFmt)}
-                          <span className="ms-1.5 text-xs">({formatDurationDisplay(durMin)})</span>
+                          <span className="ms-1.5 text-xs">({formatDurationDisplay(durMin, locale)})</span>
                         </div>
                       )}
                     </>
@@ -911,13 +1477,12 @@ export function EventModal({
             {locationName && (
               <div className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
-                {/^https?:\/\//i.test(locationName) ? (
-                  <a href={locationName} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline truncate" title={locationName}>
-                    {(() => { try { return new URL(locationName).hostname; } catch { return locationName; } })()}
-                  </a>
-                ) : (
-                  <span className="text-sm text-foreground">{locationName}</span>
-                )}
+                {/* A URL opens as a link, a postal address in the maps, as on the card. */}
+                <a href={locationHref ?? undefined} target="_blank" rel="noreferrer" onClick={gateLinkClick} onAuxClick={gateLinkClick} className="text-sm text-primary hover:underline min-w-0 break-words" title={locationName}>
+                  {/^https?:\/\//i.test(locationName)
+                    ? (() => { try { return new URL(locationName).hostname; } catch { return locationName; } })()
+                    : locationName}
+                </a>
               </div>
             )}
 
@@ -925,7 +1490,7 @@ export function EventModal({
             {virtualLoc && (
               <div className="flex items-start gap-2.5">
                 <Video className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
-                <a href={virtualLoc} target="_blank" rel="noreferrer" className="text-sm text-primary hover:underline truncate" title={virtualLoc}>
+                <a href={virtualLoc} target="_blank" rel="noreferrer" onClick={gateLinkClick} onAuxClick={gateLinkClick} className="text-sm text-primary hover:underline truncate" title={virtualLoc}>
                   {(() => { try { return new URL(virtualLoc).hostname; } catch { return virtualLoc; } })()}
                 </a>
               </div>
@@ -942,13 +1507,16 @@ export function EventModal({
                   <div className="mt-1 space-y-0.5">
                     {viewParticipants.map((p) => (
                       <div key={p.id} className="flex items-center justify-between gap-2 text-xs">
-                        <span className="truncate text-foreground">
+                        <span className="truncate text-foreground" title={p.email}>
                           {p.name || p.email}
                           {p.isOrganizer && (
-                            <span className="text-muted-foreground ms-1">({t("participants.organizer").toLowerCase()})</span>
+                            <span className="text-muted-foreground ms-1">({t("participants.organizer_role")})</span>
+                          )}
+                          {p.optional && (
+                            <span className="text-muted-foreground ms-1">({t("participants.optional_role")})</span>
                           )}
                         </span>
-                        <StatusBadge status={p.status} t={t} />
+                        <ParticipantStatusBadge status={p.status} />
                       </div>
                     ))}
                   </div>
@@ -964,6 +1532,22 @@ export function EventModal({
               </div>
             )}
 
+            {/* Show as free, private or hidden */}
+            {(event.freeBusyStatus === "free" || (event.privacy && event.privacy !== "public")) && (
+              <div className="flex items-start gap-2.5" data-testid="event-visibility">
+                {event.privacy && event.privacy !== "public"
+                  ? <Lock className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
+                  : <Clock className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />}
+                <span className="text-sm text-foreground">
+                  {[
+                    event.freeBusyStatus === "free" ? t("form.shown_free") : null,
+                    event.privacy === "private" ? t("form.visibility_private") : null,
+                    event.privacy === "secret" ? t("form.visibility_secret") : null,
+                  ].filter(Boolean).join(" · ")}
+                </span>
+              </div>
+            )}
+
             {/* Reminder */}
             {alertLabel && (
               <div className="flex items-start gap-2.5">
@@ -973,14 +1557,18 @@ export function EventModal({
             )}
 
             {/* Description */}
-            {event.description && (
+            {eventDescription && (
               <div className="flex items-start gap-2.5">
                 <AlignLeft className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
                 <p className="text-sm text-muted-foreground whitespace-pre-line break-words">
-                  <LinkifiedText text={event.description} />
+                  <LinkifiedText text={eventDescription} />
                 </p>
               </div>
             )}
+
+            <EventAttachmentsRow attachments={attachments} onDownload={downloadAttachment} />
+
+            {eventDetailProps && <PluginSlot name="calendar-event-detail" className="w-full" extraProps={eventDetailProps} />}
           </div>
         </div>
 
@@ -988,43 +1576,31 @@ export function EventModal({
           The viewer owes a reply but may also edit their own copy,
           so the rsvp-only branch above does not apply to this event.
         */}
-        {canRsvp && onRsvp && userParticipantId && (
-          <div className="px-6 py-3 border-t border-border flex-shrink-0">
-          <RsvpBar status={userCurrentStatus} onRespond={handleRsvp} t={t} />
-          </div>
+        {onRsvp && (
+          <AnswerBars
+            view={answerView}
+            className="px-6 py-3 border-t border-border flex-shrink-0 empty:hidden"
+            onRespond={handleAnswer}
+          />
         )}
 
         {/* Action Bar */}
-        <div className="px-6 py-3 border-t border-border flex-shrink-0 flex items-center justify-between">
+        <div data-toast-avoid="bottom" className="px-6 py-3 border-t border-border flex-shrink-0 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             {onDelete && canEditBody && (
-              showDeleteConfirm ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-destructive">{t("form.delete_confirm")}</span>
-                  <Button variant="outline" size="sm" onClick={() => { onDelete(event.id, hasParticipants || undefined); onClose(); }} className="text-destructive border-destructive/30">
-                    {t("events.delete")}
-                  </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setShowDeleteConfirm(false)}>
-                    {t("form.cancel")}
-                  </Button>
-                </div>
-              ) : (
-                <Button variant="ghost" size="sm" onClick={() => setShowDeleteConfirm(true)} className="text-destructive">
-                  <Trash2 className="w-4 h-4 me-1" />
-                  {t("events.delete")}
-                </Button>
-              )
+              <IconButton label={t("events.delete")} onClick={() => onDelete(event.id, hasParticipants || undefined)} className="text-destructive hover:text-destructive">
+                <Trash2 />
+              </IconButton>
             )}
-            {onDuplicate && !showDeleteConfirm && (
-              <Button variant="ghost" size="sm" onClick={handleDuplicate} aria-label={t("events.duplicate")}>
-                <Copy className="w-4 h-4 me-1" />
-                {t("events.duplicate")}
-              </Button>
+            {onDuplicate && (
+              <IconButton label={t("events.duplicate")} onClick={handleDuplicate}>
+                <CopyPlus />
+              </IconButton>
             )}
           </div>
-          {!showDeleteConfirm && canEditBody && (
-            <Button onClick={() => setMode("edit")}>
-              <Pencil className="w-4 h-4 me-1" />
+          {canEditBody && (
+            <Button ref={primaryRef} size="xs" onClick={() => setMode("edit")} className="whitespace-nowrap">
+              <Pencil className="me-1" />
               {t("events.edit")}
             </Button>
           )}
@@ -1033,111 +1609,35 @@ export function EventModal({
     );
   }
 
+  const editClose = (
+    <IconButton label={tCommon("close")} onClick={requestClose} className="flex-shrink-0 text-muted-foreground">
+      <X />
+    </IconButton>
+  );
+
   return (
-    <div ref={modalRef} role="dialog" aria-modal={isMobile || undefined} aria-label={isEdit ? t("events.edit") : t("events.create")} data-tour="event-modal" className={isMobile ? mobileRootClass : "flex flex-col h-full bg-background"}>
-      <div className="flex items-center justify-between px-6 py-4 border-b border-border flex-shrink-0">
-        <h2 className="text-lg font-semibold">
+    <div ref={modalRef} role="dialog" aria-modal={isModal || undefined} aria-label={isEdit ? t("events.edit") : t("events.create")} data-tour="event-modal" className={isMobile ? mobileRootClass : "flex flex-col h-full bg-background"}>
+      <div ref={setHeader} data-window-top-row="" className="flex items-center gap-2 px-6 py-4 border-b border-border flex-shrink-0">
+        {closeFirst && editClose}
+        <h2 className="min-w-0 flex-1 text-lg font-semibold">
           {isEdit ? t("events.edit") : t("events.create")}
         </h2>
-        <button onClick={onClose} className="p-1.5 rounded-md hover:bg-muted transition-colors duration-150 text-muted-foreground hover:text-foreground" aria-label={t("form.cancel")}>
-          <X className="w-5 h-5" />
-        </button>
+        {expandButton}
+        {!closeFirst && editClose}
       </div>
 
       <div className="flex-1 overflow-y-auto">
         <div className="px-6 py-4 space-y-4">
           <div>
-            <label className="text-sm font-medium mb-1 block">{t("form.title")}</label>
+            <label htmlFor={labelFor("title")} className="text-sm font-medium mb-1 block">{t("form.title")}</label>
             <Input
+              id={labelFor("title")}
+              ref={titleRef}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t("form.title")}
               maxLength={500}
-              autoFocus
             />
-          </div>
-
-          <div>
-            <label className="text-sm font-medium mb-1 block">{t("form.description")}</label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={t("form.description")}
-              rows={3}
-              maxLength={10000}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-
-          <div>
-            <label className="text-sm font-medium mb-1 block">{t("form.location")}</label>
-            <Input
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              placeholder={t("form.location")}
-              maxLength={500}
-            />
-          </div>
-
-          <div>
-            <label className="text-sm font-medium mb-1 block">
-              <span className="flex items-center gap-1.5">
-                <Video className="w-4 h-4" />
-                {t("form.meeting_link")}
-              </span>
-            </label>
-            <Input
-              type="url"
-              value={virtualLocation}
-              onChange={(e) => setVirtualLocation(e.target.value)}
-              placeholder="https://meet.example.com/..."
-              maxLength={2000}
-            />
-            <PluginSlot
-              name="calendar-event-actions"
-              className="mt-2 flex flex-wrap gap-2"
-              extraProps={{
-                eventData: {
-                  title,
-                  description,
-                  start: startDate + 'T' + startTime,
-                  end: endDate + 'T' + endTime,
-                  isAllDay: allDay,
-                  location,
-                  virtualLocation,
-                  calendarId,
-                },
-                setVirtualLocation,
-              }}
-            />
-          </div>
-
-          <div>
-            <label className="text-sm font-medium mb-1 block">
-              <span className="flex items-center gap-1.5">
-                <Users className="w-4 h-4" />
-                {t("participants.title")}
-              </span>
-            </label>
-            <ParticipantInput
-              ref={participantInputRef}
-              participants={attendees}
-              onAdd={handleAddAttendee}
-              onRemove={handleRemoveAttendee}
-            />
-            <ParticipantAvailability
-              attendees={attendees}
-              start={availabilityWindow.start}
-              end={availabilityWindow.end}
-            />
-            {isEdit && statusCounts && (existingParticipants.length > 0) && (
-              <p className="text-xs text-muted-foreground mt-1.5">
-                {t("participants.status_summary", {
-                  accepted: statusCounts.accepted,
-                  pending: statusCounts.tentative + statusCounts['needs-action'],
-                })}
-              </p>
-            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1145,7 +1645,7 @@ export function EventModal({
               type="checkbox"
               id="allDay"
               checked={allDay}
-              onChange={(e) => setAllDay(e.target.checked)}
+              onChange={(e) => handleAllDayChange(e.target.checked)}
               className="rounded border-input"
             />
             <label htmlFor="allDay" className="text-sm">{t("form.all_day_event")}</label>
@@ -1153,50 +1653,89 @@ export function EventModal({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <label className="text-sm font-medium mb-1 block">{t("form.start_date")}</label>
+              <label htmlFor={labelFor("start_date")} className="text-sm font-medium mb-1 block">{t("form.start_date")}</label>
               <input
+                id={labelFor("start_date")}
                 type="date"
                 value={startDate}
                 onChange={(e) => handleStartDateChange(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
               />
             </div>
             {!allDay && (
               <div>
-                <label className="text-sm font-medium mb-1 block">{t("form.start_time")}</label>
-                <input
-                  type="time"
+                <label htmlFor={labelFor("start_time")} className="text-sm font-medium mb-1 block">{t("form.start_time")}</label>
+                <TimeField
+                  id={labelFor("start_time")}
                   value={startTime}
-                  onChange={(e) => handleStartTimeChange(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                  onChange={handleStartTimeChange}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
                 />
               </div>
             )}
             <div>
-              <label className="text-sm font-medium mb-1 block">{t("form.end_date")}</label>
+              <label htmlFor={labelFor("end_date")} className="text-sm font-medium mb-1 block">{t("form.end_date")}</label>
               <input
+                id={labelFor("end_date")}
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
               />
             </div>
             {!allDay && (
               <div>
-                <label className="text-sm font-medium mb-1 block">{t("form.end_time")}</label>
-                <input
-                  type="time"
+                <label htmlFor={labelFor("end_time")} className="text-sm font-medium mb-1 block">{t("form.end_time")}</label>
+                <TimeField
+                  id={labelFor("end_time")}
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                  onChange={setEndTime}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
                 />
               </div>
             )}
           </div>
 
-          {pluginConflictWarnings.length > 0 && (
-            <div className="space-y-1.5">
-              {pluginConflictWarnings.map(w => (
+          {/* The zone the times are on (pim-2): a line when it isn't the
+              user's, a small link when it is; both open the picker. A
+              floating event stays without one. */}
+          {fieldZone && (
+            <div data-testid="event-time-zone">
+              {showZonePicker ? (
+                <>
+                  <div className="text-sm font-medium mb-1">{tEvent("time_zone")}</div>
+                  {/* Settings' picker (pim-p2-5): cities with offsets, common zones first, searchable. */}
+                  <TimeZonePicker
+                    value={fieldZone}
+                    onChange={setTimeZone}
+                    withAuto={false}
+                    label={tEvent("time_zone")}
+                    className="w-full"
+                    fullWidthMenu
+                    defaultOpen
+                  />
+                </>
+              ) : fieldZone !== userTimeZone ? (
+                <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                  <button type="button" onClick={() => setShowZonePicker(true)} className="text-foreground hover:underline">
+                    {tEvent("time_zone_line", { zone: timeZoneCity(fieldZone) })}
+                  </button>
+                  {formYourTimes && (
+                    <span className="text-xs text-muted-foreground">{tEvent("your_time", { times: formYourTimes })}</span>
+                  )}
+                </div>
+              ) : (
+                // A link in both themes: dark's primary is near white and read as a label (pim-p2-19).
+                <button type="button" onClick={() => setShowZonePicker(true)} className="text-xs text-blue-600 dark:text-blue-400 underline-offset-2 hover:underline">
+                  {tEvent("time_zone")}
+                </button>
+              )}
+            </div>
+          )}
+
+          {conflictWarnings.length > 0 && (
+            <div className="space-y-1.5" data-testid="event-conflict-warnings">
+              {conflictWarnings.map(w => (
                 <div
                   key={w.key}
                   className={
@@ -1204,7 +1743,7 @@ export function EventModal({
                       ? 'text-sm rounded-md border border-destructive/50 bg-destructive/10 text-destructive px-3 py-2'
                       : w.severity === 'info'
                         ? 'text-sm rounded-md border border-border bg-muted/40 text-muted-foreground px-3 py-2'
-                        : 'text-sm rounded-md border border-yellow-500/50 bg-yellow-500/10 text-yellow-700 dark:text-yellow-300 px-3 py-2'
+                        : 'text-sm rounded-md border border-warning/50 bg-warning/10 text-amber-600 dark:text-amber-400 px-3 py-2'
                   }
                   title={w.message}
                 >
@@ -1214,27 +1753,11 @@ export function EventModal({
             </div>
           )}
 
-          {selectableCalendars.length > 1 && (
-            <div>
-              <label className="text-sm font-medium mb-1 block">{t("form.calendar_select")}</label>
-              <select
-                value={calendarId}
-                onChange={(e) => setCalendarId(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                {selectableCalendars.map((cal) => (
-                  <option key={cal.id} value={cal.id}>
-                    {cal.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           <div>
-            <label className="text-sm font-medium mb-1 block">{t("recurrence.title")}</label>
+            <label htmlFor={labelFor("title-1")} className="text-sm font-medium mb-1 block">{t("recurrence.title")}</label>
             <div className="flex items-center gap-2">
               <select
+                id={labelFor("title-1")}
                 value={recurrence}
                 onChange={(e) => {
                   const value = e.target.value as RecurrenceOption;
@@ -1247,7 +1770,7 @@ export function EventModal({
                     setShowRecurrenceEditor(false);
                   }
                 }}
-                className="flex-1 min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                className="flex-1 min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
               >
                 <option value="none">{t("recurrence.none")}</option>
                 <option value="daily">{t("recurrence.daily")}</option>
@@ -1280,69 +1803,230 @@ export function EventModal({
             )}
           </div>
 
-          <div>
-            <label className="text-sm font-medium mb-1 block">{t("alerts.title")}</label>
-            {alertRows.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{t("alerts.none")}</p>
-            ) : (
-              <div className="space-y-2">
-                {alertRows.map((row) => (
-                  <div key={row.id} className="flex items-center gap-2">
-                    {row.unit !== "at_time" && (
-                      <Input
-                        type="number"
-                        min={1}
-                        max={999}
-                        value={row.value}
-                        onChange={(e) => {
-                          const n = parseInt(e.target.value, 10);
-                          updateAlertRow(row.id, { value: Number.isFinite(n) ? Math.max(1, n) : 1 });
-                        }}
-                        className="w-20"
-                        aria-label={t("alerts.amount")}
-                      />
-                    )}
-                    <select
-                      value={row.unit}
-                      onChange={(e) => {
-                        const unit = e.target.value as AlertUnit;
-                        updateAlertRow(row.id, {
-                          unit,
-                          value: unit === "at_time" ? 0 : (row.value || 1),
-                        });
-                      }}
-                      className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                      aria-label={t("alerts.unit")}
-                    >
-                      <option value="at_time">{t("alerts.at_time")}</option>
-                      <option value="minutes">{t("alerts.unit_minutes_before")}</option>
-                      <option value="hours">{t("alerts.unit_hours_before")}</option>
-                      <option value="days">{t("alerts.unit_days_before")}</option>
-                      <option value="weeks">{t("alerts.unit_weeks_before")}</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => removeAlertRow(row.id)}
-                      className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                      aria-label={t("alerts.remove")}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+          {selectableCalendars.length > 1 && (
+            <div>
+              <label htmlFor={labelFor("calendar_select")} className="text-sm font-medium mb-1 block">{t("form.calendar_select")}</label>
+              <CalendarSelect
+                id={labelFor("calendar_select")}
+                calendars={selectableCalendars}
+                value={calendarId}
+                onChange={setCalendarId}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor={labelFor("show_as")} className="text-sm font-medium mb-1 block">{t("form.show_as")}</label>
+              <select
+                id={labelFor("show_as")}
+                value={freeBusyStatus}
+                onChange={(e) => { showAsPickedRef.current = true; setFreeBusyStatus(e.target.value as CalendarEvent["freeBusyStatus"]); }}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
+              >
+                <option value="busy">{t("form.show_as_busy")}</option>
+                <option value="free">{t("form.show_as_free")}</option>
+              </select>
+            </div>
+            {privacyEditable && (
+              <div>
+                <label htmlFor={labelFor("visibility")} className="text-sm font-medium mb-1 block">{t("form.visibility")}</label>
+                <select
+                  id={labelFor("visibility")}
+                  value={privacy}
+                  onChange={(e) => setPrivacy(e.target.value as CalendarEvent["privacy"])}
+                  aria-describedby={labelFor("visibility_hint")}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
+                >
+                  <option value="public">{t("form.visibility_public")}</option>
+                  <option value="private">{t("form.visibility_private")}</option>
+                  <option value="secret">{t("form.visibility_secret")}</option>
+                </select>
               </div>
             )}
-            <button
-              type="button"
-              onClick={addAlertRow}
-              className="mt-2 inline-flex items-center gap-1 text-sm text-primary hover:underline"
-            >
-              <Plus className="w-4 h-4" />
-              {t("alerts.add")}
-            </button>
+            {privacyEditable && (
+              <p id={labelFor("visibility_hint")} className="sm:col-span-2 -mt-1 text-xs text-muted-foreground">
+                {privacy === "secret" ? t("form.visibility_hint_secret")
+                  : privacy === "private" ? t("form.visibility_hint_private")
+                  : t("form.visibility_hint_public")}
+                {recurrence !== "none" && <> {t("form.visibility_series")}</>}
+              </p>
+            )}
+            {/* Only the organizer sets an event's status: an invitation's is theirs (#1909). */}
+            {userIsOrganizer && (
+              <div>
+                <label htmlFor={labelFor("status")} className="text-sm font-medium mb-1 block">{t("form.status")}</label>
+                <select
+                  id={labelFor("status")}
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as CalendarEvent["status"])}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
+                >
+                  <option value="confirmed">{t("form.status_confirmed")}</option>
+                  <option value="tentative">{t("form.status_tentative")}</option>
+                  <option value="cancelled">{t("form.status_cancelled")}</option>
+                </select>
+              </div>
+            )}
           </div>
 
-          {attendees.length > 0 && (
+          {/* The event's own colour, or its calendar's (#1668). */}
+          <div>
+            <span id={labelFor("color")} className="text-sm font-medium mb-1 block">{t("form.color")}</span>
+            <div role="group" aria-labelledby={labelFor("color")} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button
+                type="button"
+                onClick={() => setColor(null)}
+                aria-pressed={color === null}
+                data-testid="event-color-calendar"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md border border-input px-2 py-1 text-sm hover:bg-muted transition-colors",
+                  color === null && "ring-2 ring-offset-1 ring-offset-background ring-foreground",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 rounded-full flex-shrink-0"
+                  style={{ backgroundColor: paint(sanitizeColor(calendars.find((c) => c.id === calendarId)?.color)) }}
+                />
+                {t("form.color_calendar")}
+              </button>
+              <CalendarColorPicker value={color ?? ""} onChange={setColor} allowCustom />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor={labelFor("location")} className="text-sm font-medium mb-1 block">{t("form.location")}</label>
+            <Input
+              id={labelFor("location")}
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+              placeholder={t("form.location")}
+              maxLength={500}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={labelFor("meeting_link")} className="text-sm font-medium mb-1 block">
+              <span className="flex items-center gap-1.5">
+                <Video className="w-4 h-4" aria-hidden="true" />
+                {t("form.meeting_link")}
+              </span>
+            </label>
+            <Input
+              id={labelFor("meeting_link")}
+              type="url"
+              value={virtualLocation}
+              onChange={(e) => setVirtualLocation(e.target.value)}
+              placeholder="https://meet.example.com/..."
+              maxLength={2000}
+            />
+            <PluginSlot
+              name="calendar-event-actions"
+              className="mt-2 flex flex-wrap gap-2"
+              extraProps={{
+                eventData: {
+                  title,
+                  description,
+                  start: startDate + 'T' + startTime,
+                  end: endDate + 'T' + endTime,
+                  isAllDay: allDay,
+                  location,
+                  virtualLocation,
+                  calendarId,
+                  uid: event?.uid,
+                  attendees: attendees.map((a) => a.email),
+                },
+                // The plugin's frame calls this with whatever it sends: only an
+                // http(s) link that fits the field goes in; anything else is
+                // ignored, and the plugin is answered false.
+                setVirtualLocation: linkCallback(setVirtualLocation, 2000),
+              }}
+            />
+          </div>
+
+          <div>
+            <label htmlFor={labelFor("participants")} className="text-sm font-medium mb-1 block">
+              <span className="flex items-center gap-1.5">
+                <Users className="w-4 h-4" aria-hidden="true" />
+                {t("participants.title")}
+              </span>
+            </label>
+            {/* The organizer decides who is invited; an attendee's save
+                keeps the list as it came. */}
+            <ParticipantInput
+              id={labelFor("participants")}
+              ref={participantInputRef}
+              participants={attendees}
+              onAdd={handleAddAttendee}
+              onRemove={handleRemoveAttendee}
+              onToggleOptional={handleToggleOptional}
+              disabled={!userIsOrganizer}
+            />
+            {offerOrganizerChoice && ownerOrganizer && (
+              <div className="mt-2">
+                <label htmlFor={labelFor("organizer")} className="text-sm font-medium mb-1 block">{t("participants.organizer")}</label>
+                <select
+                  id={labelFor("organizer")}
+                  value={organizeAsOwner ? "owner" : "me"}
+                  onChange={(e) => setOrganizeAsOwner(e.target.value === "owner")}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
+                >
+                  <option value="owner">
+                    {ownerOrganizer.sentBy
+                      ? tDelegate("organizer_owner", { name: ownerOrganizer.name })
+                      : ownerOrganizer.name}
+                  </option>
+                  <option value="me">{tDelegate("organizer_me")}</option>
+                </select>
+              </div>
+            )}
+            {/* Only a warning: 0.16 advertises the limit without enforcing
+                it, Stalwart 1.0 refuses to save more participants - the
+                organizer entry a save adds counts too. */}
+            {maxParticipants != null && attendees.length > 0 && attendees.length + 1 > maxParticipants && (
+              <p role="status" className="mt-1.5 flex items-start gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+                <AlertTriangle className="mt-px h-3.5 w-3.5 flex-shrink-0" />
+                {t("participants.limit_warning", { max: maxParticipants })}
+              </p>
+            )}
+            <ParticipantAvailability
+              attendees={attendees}
+              start={availabilityWindow.start}
+              end={availabilityWindow.end}
+            />
+            {userIsOrganizer && !allDay && (
+              <FindATime
+                attendees={attendees}
+                start={availabilityWindow.start}
+                end={availabilityWindow.end}
+                onPick={handlePickSlot}
+                savedWindow={savedWindow}
+              />
+            )}
+            {userIsOrganizer && !allDay && (
+              <SchedulingAssistant
+                attendees={attendees}
+                start={availabilityWindow.start}
+                end={availabilityWindow.end}
+                onPick={handlePickSlot}
+                savedWindow={savedWindow}
+              />
+            )}
+            {isEdit && statusCounts && (existingParticipants.length > 0) && (
+              <p className="text-xs text-muted-foreground mt-1.5">
+                {t("participants.status_summary", {
+                  accepted: statusCounts.accepted,
+                  pending: statusCounts.tentative + statusCounts['needs-action'],
+                })}
+              </p>
+            )}
+          </div>
+
+          {/* Only the organizer's messages: the editor never changes the
+              user's own answer, which the answer buttons send. */}
+          {attendees.length > 0 && userIsOrganizer && (
             <div className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -1356,162 +2040,112 @@ export function EventModal({
               </label>
             </div>
           )}
+
+          <div>
+            <label className="text-sm font-medium mb-1 block">{t("alerts.title")}</label>
+            {useDefaultAlerts ? (
+              <div>
+                <p className="text-xs text-muted-foreground mb-1">{t("alerts.calendar_defaults")}</p>
+                <AlertSummary alerts={defaultAlerts} />
+                <button
+                  type="button"
+                  onClick={customizeAlerts}
+                  className="mt-2 inline-flex items-center gap-1 text-sm text-primary hover:underline"
+                >
+                  {t("alerts.customize")}
+                </button>
+              </div>
+            ) : (
+              <AlertListEditor
+                rows={alertRows}
+                onChange={setAlertRows}
+                keptCount={Object.keys(preservedAlerts).length}
+                extraAction={
+                  <button
+                    type="button"
+                    onClick={() => { setUseDefaultAlerts(true); setRefreshDefaults(true); }}
+                    className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
+                  >
+                    {t("alerts.use_defaults")}
+                  </button>
+                }
+              />
+            )}
+          </div>
+
+          <div>
+            <label htmlFor={labelFor("description")} className="text-sm font-medium mb-1 block">{t("form.description")}</label>
+            <textarea
+              id={labelFor("description")}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={t("form.description")}
+              rows={expanded ? 12 : 6}
+              maxLength={10000}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-y focus:outline-hidden"
+            />
+          </div>
+
+          {/* Only the organizer changes the files: an attendee's copy would
+              lose or gain one nobody else sees. */}
+          {(keptAttachments.length > 0 || pendingAttachments.length > 0 || (canAttachFiles && userIsOrganizer)) && (
+            <div>
+              <span className="text-sm font-medium mb-1 block">{t("attachments.title")}</span>
+              <EventAttachmentList
+                attachments={keptAttachments}
+                onDownload={downloadAttachment}
+                onRemove={userIsOrganizer ? (key) => setRemovedAttachments((r) => [...r, key]) : undefined}
+                pending={pendingAttachments}
+                onRemovePending={(id) => setPendingAttachments((p) => p.filter((x) => x.id !== id))}
+              />
+              {canAttachFiles && userIsOrganizer && (
+                <>
+                  <input ref={attachInputRef} type="file" multiple hidden onChange={handlePickAttachments} />
+                  <Button variant="outline" size="sm" className="mt-1.5" onClick={() => attachInputRef.current?.click()}>
+                    <Paperclip className="w-4 h-4 me-1.5" />
+                    {t("attachments.add")}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+
+          <PluginSlot name="calendar-event-form" className="w-full" extraProps={eventFormProps} />
         </div>
       </div>
 
-      <div className="flex items-center justify-between px-6 py-4 border-t border-border flex-shrink-0 flex-wrap gap-y-2">
-        <div className="flex items-center gap-1 w-full">
-          {isEdit && onDelete && (
-            showDeleteConfirm ? (
-              <div className="flex items-center gap-2 flex-wrap">
-                <div>
-                  <span className="text-sm text-red-600 dark:text-red-400">
-                    {t("form.delete_confirm")}
-                  </span>
-                  {hasParticipants && (
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {t("participants.cancel_notification")}
-                    </p>
-                  )}
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => { onDelete(event!.id, hasParticipants || undefined); onClose(); }}
-                  className="text-red-600 dark:text-red-400 border-red-300 dark:border-red-700 w-full"
-                >
-                  {t("events.delete")}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowDeleteConfirm(false)}
-                  className="w-full"
-                >
-                  {t("form.cancel")}
-                </Button>
-              </div>
-            ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setShowDeleteConfirm(true)}
-                className="text-red-600 dark:text-red-400 w-full"
-              >
-                <Trash2 className="w-4 h-4 me-1" />
-                {t("events.delete")}
-              </Button>
-            )
-          )}
-          {isEdit && onDuplicate && !showDeleteConfirm && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleDuplicate}
-              aria-label={t("events.duplicate")}
-              className="w-full"
-            >
-              <Copy className="w-4 h-4 me-1" />
-              {t("events.duplicate")}
-            </Button>
-          )}
-        </div>
+      <div data-toast-avoid="bottom" className="flex items-center gap-2 px-6 py-4 border-t border-border flex-shrink-0">
+        {isEdit && onDelete && (
+          <IconButton size="icon" label={t("events.delete")} onClick={() => onDelete(event!.id, hasParticipants || undefined)} className="text-destructive hover:text-destructive">
+            <Trash2 className="w-4 h-4" />
+          </IconButton>
+        )}
+        {isEdit && onDuplicate && (
+          <IconButton size="icon" label={t("events.duplicate")} onClick={handleDuplicate}>
+            <CopyPlus className="w-4 h-4" />
+          </IconButton>
+        )}
 
-        {!showDeleteConfirm && (
-        <div className="flex gap-2 w-full">
+        <div className="flex gap-2 ms-auto">
           <Button
             variant="outline"
-            onClick={isEdit ? () => setMode("view") : onClose}
-            className="w-full"
+            onClick={isEdit ? backToView : requestClose}
+            className="whitespace-nowrap"
           >
             {t("form.cancel")}
           </Button>
           <Button
             onClick={handleSave}
-            disabled={!title.trim() || isSaving}
-            className="w-full"
+            disabled={isSaving}
+            className="whitespace-nowrap"
           >
             {/* While a save is in flight the button was disabled with no visible change, so a
                 slow request (mobile, VPN) looked like a dead button for the whole timeout. */}
             {isSaving ? t("subscription.saving") : t("form.save")}
           </Button>
         </div>
-        )}
       </div>
+      <ConfirmDialog {...discardDialogProps} />
     </div>
   );
-}
-
-/**
- * The accept / tentative / decline row. Shared by the rsvp-only view and by the
- * read-only view that an *editable* received invite lands in - the latter is the
- * case that had no way to answer an invite at all (#937).
- */
-function RsvpBar({ status, onRespond, t }: {
-  status: CalendarParticipant['participationStatus'] | null;
-  onRespond: (status: CalendarParticipant['participationStatus']) => void;
-  t: ReturnType<typeof useTranslations>;
-}) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-sm font-medium">{t("participants.rsvp_label")}</span>
-      <div className="flex gap-2">
-        <Button
-          size="sm"
-          variant={status === "accepted" ? "default" : "outline"}
-          onClick={() => onRespond("accepted")}
-          className={status === "accepted"
-            ? "bg-success hover:bg-success/80 text-success-foreground"
-            : "text-success border-success/30 hover:bg-success/10"}
-        >
-          {status === "accepted" && <Check className="w-4 h-4 me-1" />}
-          {t("participants.accepted")}
-        </Button>
-        <Button
-          size="sm"
-          variant={status === "tentative" ? "default" : "outline"}
-          onClick={() => onRespond("tentative")}
-          className={status === "tentative"
-            ? "bg-warning hover:bg-warning/80 text-warning-foreground"
-            : "border border-warning/30 text-warning hover:bg-warning/10"}
-        >
-          {status === "tentative" && <Check className="w-4 h-4 me-1" />}
-          {t("participants.tentative")}
-        </Button>
-        <Button
-          size="sm"
-          variant={status === "declined" ? "default" : "ghost"}
-          onClick={() => onRespond("declined")}
-          className={status === "declined"
-            ? "bg-destructive hover:bg-destructive/80 text-destructive-foreground"
-            : "text-destructive hover:bg-destructive/10"}
-        >
-          {status === "declined" && <Check className="w-4 h-4 me-1" />}
-          {t("participants.declined")}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function StatusBadge({ status, t }: {
-  status: CalendarParticipant['participationStatus'];
-  t: ReturnType<typeof useTranslations>;
-}) {
-  // The organizer is marked by the "(组织者)" suffix on the name; the badge
-  // shows their participation status (organizers default to accepted) rather
-  // than repeating the organizer label.
-  const colors: Record<string, string> = {
-    accepted: "text-success",
-    declined: "text-destructive",
-    tentative: "text-warning",
-    "needs-action": "text-muted-foreground",
-  };
-  const labels: Record<string, string> = {
-    accepted: "participants.accepted",
-    declined: "participants.declined",
-    tentative: "participants.tentative",
-    "needs-action": "participants.needs_action",
-  };
-  return <span className={`text-xs ${colors[status] || ""}`}>{t(labels[status] || labels["needs-action"])}</span>;
 }

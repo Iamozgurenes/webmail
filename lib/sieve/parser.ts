@@ -13,18 +13,28 @@ import { debug } from '@/lib/debug';
 import { isPeriodBoundary } from '@/lib/sieve/period';
 import { VACATION_FORWARD_MARKER_RE, isValidVacationForward } from '@/lib/sieve/vacation-forward';
 import { isValidVacationAudience } from '@/lib/sieve/vacation-audience';
+import { extractServerRules } from '@/lib/sieve/server-rules';
 
 export interface ParseResult {
   rules: FilterRule[];
   isOpaque: boolean;
   vacation?: VacationSieveConfig;
   externalRequires: string[];
-  /** The script runs the server's "vacation" script via `include`. */
+  /** The script runs the server's vacation script ("vacation", or "managed" on Stalwart 1.2) via `include`. */
   includeVacation?: boolean;
+  /** The script that include names, as written; read as "vacation" where it is not found. */
+  vacationScriptName?: string;
   /** Forwarding from the vacation card, on or off. */
   vacationForward?: VacationForward;
   /** Who gets the auto-reply, when not everyone. */
   vacationAudience?: VacationAudience;
+  /**
+   * The include stands outside the audience test and runs for every sender:
+   * the auto-reply was off when the script was written (see GenerateOptions).
+   */
+  vacationAudienceIdle?: boolean;
+  /** The server rules region, verbatim (see lib/sieve/server-rules). */
+  serverRules?: string;
 }
 
 const OPAQUE: ParseResult = { rules: [], isOpaque: true, externalRequires: [] };
@@ -142,6 +152,19 @@ function skipHashComment(s: string, i: number): number {
 function skipBlockComment(s: string, i: number): number {
   const end = s.indexOf('*/', i + 2);
   return end === -1 ? s.length : end + 2;
+}
+
+// Past a `text:` string: every line up to and including the lone ".".
+function skipMultiLineString(s: string, i: number): number {
+  let line = s.indexOf('\n', i) + 1;
+  if (line === 0) return s.length;
+  while (line < s.length) {
+    const nl = s.indexOf('\n', line);
+    const next = nl === -1 ? s.length : nl + 1;
+    if (s.slice(line, next).replace(/\r?\n$/, '') === '.') return next;
+    line = next;
+  }
+  return s.length;
 }
 
 function skipStatement(s: string, i: number): number {
@@ -484,11 +507,29 @@ function parseAtom(raw: string): FilterCondition | null {
     return { field, comparator: part === ':domain' ? 'domain_is' : 'address_is', value };
   }
 
-  m = /^header\s+:(contains|is|matches)\s+"((?:[^"\\]|\\.)*)"\s+([\s\S]+)$/.exec(s);
+  // `envelope "to"` as the generator writes "Delivered to": `:is` on the
+  // whole address, `:domain :is`, or `:contains`. The address part and the
+  // match type may come in either order. Another envelope part (from), the
+  // local part, a negation or another match type stay opaque.
+  m = /^envelope\s+(?:(:all|:domain)\s+)?:(is|contains)\s+(?:(:all|:domain)\s+)?"((?:[^"\\]|\\.)*)"\s+([\s\S]+)$/.exec(s);
+  if (m) {
+    const [, partBefore, tag, partAfter, envelopePart, rawTail] = m;
+    if (negated || (partBefore && partAfter)) return null;
+    if (unescapeSieveString(envelopePart).toLowerCase() !== 'to') return null;
+    const value = parseValueTail(rawTail);
+    if (value === null) return null;
+    const domain = (partBefore ?? partAfter) === ':domain';
+    if (tag === 'contains') return domain ? null : { field: 'delivered_to', comparator: 'contains', value };
+    return { field: 'delivered_to', comparator: domain ? 'domain_is' : 'address_is', value };
+  }
+
+  m = /^header\s+:(contains|is|matches|regex)\s+"((?:[^"\\]|\\.)*)"\s+([\s\S]+)$/.exec(s);
   if (m) {
     const [, tag, headerName, rawTail] = m;
     const value = parseValueTail(rawTail);
     if (value === null) return null;
+    // The builder has no "does not match regex" or "does not match the pattern".
+    if ((tag === 'regex' || tag === 'matches') && negated) return null;
     const { field, headerName: customHeaderName } = normalizeHeaderName(unescapeSieveString(headerName));
 
     let comparator: FilterComparator;
@@ -498,6 +539,9 @@ function parseAtom(raw: string): FilterCondition | null {
       finalValue = value;
     } else if (tag === 'is') {
       comparator = negated ? 'not_is' : 'is';
+      finalValue = value;
+    } else if (tag === 'regex') {
+      comparator = 'regex';
       finalValue = value;
     } else {
       const classified = classifyMatches(value);
@@ -510,11 +554,17 @@ function parseAtom(raw: string): FilterCondition | null {
     return cond;
   }
 
-  m = /^body\s+:(contains|is)\s+([\s\S]+)$/.exec(s);
+  m = /^body\s+:(contains|is|matches|regex)\s+([\s\S]+)$/.exec(s);
   if (m) {
-    const value = parseValueTail(m[2]);
+    const [, tag, rawTail] = m;
+    const value = parseValueTail(rawTail);
     if (value === null) return null;
-    return { field: 'body', comparator: m[1] === 'is' ? 'is' : 'contains', value };
+    if ((tag === 'regex' || tag === 'matches') && negated) return null;
+    if (tag === 'contains') return { field: 'body', comparator: negated ? 'not_contains' : 'contains', value };
+    if (tag === 'is') return { field: 'body', comparator: negated ? 'not_is' : 'is', value };
+    if (tag === 'regex') return { field: 'body', comparator: 'regex', value };
+    const classified = classifyMatches(value);
+    return { field: 'body', comparator: classified.comparator, value: classified.stripped };
   }
 
   m = /^size\s+:(over|under)\s+(\d+)$/.exec(s);
@@ -700,14 +750,25 @@ function extractNextcloudRegions(content: string): {
   requires: string[];
 } {
   const marker = NEXTCLOUD_BLOCK_MARKER;
+  // Only a comment line counts. The same text inside a string (a rule's value,
+  // an auto-reply) is data, and taken for a region it would be written back
+  // as live Sieve.
   const positions: number[] = [];
-  let searchFrom = 0;
-  while (true) {
-    const idx = content.indexOf(marker, searchFrom);
-    if (idx === -1) break;
-    const atLineStart = idx === 0 || content[idx - 1] === '\n';
-    if (atLineStart) positions.push(idx);
-    searchFrom = idx + marker.length;
+  let i = 0;
+  while (i < content.length) {
+    const c = content[i];
+    if (c === '"') { i = skipStringLit(content, i); continue; }
+    if (c === '/' && content[i + 1] === '*') { i = skipBlockComment(content, i); continue; }
+    if (c === '#') {
+      if ((i === 0 || content[i - 1] === '\n') && content.startsWith(marker, i)) positions.push(i);
+      i = skipHashComment(content, i);
+      continue;
+    }
+    if (content.slice(i, i + 5).toLowerCase() === 'text:' && !/\w/.test(content[i - 1] ?? '')) {
+      i = skipMultiLineString(content, i);
+      continue;
+    }
+    i++;
   }
 
   if (positions.length < 2) {
@@ -850,7 +911,9 @@ export function parseScript(content: string): ParseResult {
     const afterMetadata = stripBulwarkExternalHeader(
       content.slice(endIdx + METADATA_END.length),
     );
-    const nextcloud = extractNextcloudRegions(afterMetadata);
+    // The server rules region is the host's, kept as it is (server-rules.ts).
+    const server = extractServerRules(afterMetadata);
+    const nextcloud = extractNextcloudRegions(server.cleaned);
     const external = parseExternalRules(nextcloud.cleaned, 'ext');
 
     // Parsed bulwark rules intentionally omit an explicit `origin` field so
@@ -888,9 +951,32 @@ export function parseScript(content: string): ParseResult {
       return true;
     });
 
-    // "include" belongs to the vacation include, which the generator adds
-    // back on its own; keep it only if an external rule uses it too, so that
-    // turning the auto-reply off drops it from the script.
+    // The script the vacation block includes, so that a save keeps it:
+    // "vacation", or "managed" on Stalwart 1.2.
+    let vacationScriptName: string | undefined;
+    // Whether that include stands outside the audience test, as it is written
+    // while the auto-reply is off, so that a save keeps that as well.
+    let vacationAudienceIdle = false;
+    if (metadata.includeVacation === true) {
+      for (const r of external.rules) {
+        const raw = r.rawBlock || '';
+        if (!/#\s*Vacation auto-reply/i.test(raw)) continue;
+        // The statement on its own line: an audience domain like
+        // "include.example" on the test above it is not one.
+        const statement = raw.match(/^[ \t]*include\b[^;"]*"((?:[^"\\]|\\.)*)"[ \t]*;/m);
+        if (statement?.[1]) {
+          vacationScriptName = statement[1].replace(/\\([\s\S])/g, '$1');
+          // The audience test opens its block right before the statement.
+          vacationAudienceIdle = !!metadata.vacationAudience && !/\{\s*$/.test(raw.slice(0, statement.index));
+          break;
+        }
+      }
+    }
+
+    // "include" belongs to the vacation include and the server rules, which
+    // the generator adds back on its own; keep it only if an external rule
+    // uses it too, so that turning the auto-reply off drops it from the
+    // script.
     const otherRules = [...nextcloud.rules, ...filteredExternal];
     if (!otherRules.some(r => /\binclude\b/.test(r.rawBlock || ''))) {
       externalRequires = externalRequires.filter(r => r !== 'include');
@@ -901,9 +987,11 @@ export function parseScript(content: string): ParseResult {
       isOpaque: false,
       vacation: metadata.vacation,
       externalRequires,
-      ...(metadata.includeVacation === true ? { includeVacation: true } : {}),
+      ...(metadata.includeVacation === true ? { includeVacation: true, ...(vacationScriptName ? { vacationScriptName } : {}) } : {}),
       ...(metadata.vacationForward ? { vacationForward: metadata.vacationForward } : {}),
       ...(metadata.vacationAudience ? { vacationAudience: metadata.vacationAudience } : {}),
+      ...(vacationAudienceIdle ? { vacationAudienceIdle: true } : {}),
+      ...(server.serverRules ? { serverRules: server.serverRules } : {}),
     };
   }
 
@@ -914,8 +1002,10 @@ export function parseScript(content: string): ParseResult {
   // Extract Nextcloud-managed marker regions first so their interior is not
   // parsed as a series of loose if-blocks (which would lose the outer markers
   // and mis-label later blocks as generic "External").
-  const nextcloud = extractNextcloudRegions(content);
+  const server = extractServerRules(content);
+  const nextcloud = extractNextcloudRegions(server.cleaned);
   const external = parseExternalRules(nextcloud.cleaned, 'ext');
+  const serverPart = server.serverRules ? { serverRules: server.serverRules } : {};
 
   const allRules = [...nextcloud.rules, ...external.rules];
   const allRequires = [
@@ -923,17 +1013,19 @@ export function parseScript(content: string): ParseResult {
     ...nextcloud.requires.filter(r => !external.externalRequires.includes(r)),
   ];
 
-  if (!external.hasContent && allRules.length === 0) {
+  if (allRules.length === 0 && (!external.hasContent || server.serverRules)) {
     // Entirely empty or whitespace/comments only - treat as empty, editable.
     // Preserve any require tokens lifted out of Nextcloud marker regions so
-    // they can be re-emitted in the top-level require line.
-    return { rules: [], isOpaque: false, externalRequires: allRequires };
+    // they can be re-emitted in the top-level require line. So is a script
+    // with nothing but its requires and the server rules region: a host
+    // made it to run its own rules, and left the filters to the user.
+    return { rules: [], isOpaque: false, externalRequires: allRequires, ...serverPart };
   }
 
   // If at least one block parsed into a structured rule, expose them as external.
   const anyParsed = external.rules.some(r => r.origin === 'external');
   if (anyParsed || allRules.length > 0) {
-    return { rules: allRules, isOpaque: false, externalRequires: allRequires };
+    return { rules: allRules, isOpaque: false, externalRequires: allRequires, ...serverPart };
   }
 
   return OPAQUE;

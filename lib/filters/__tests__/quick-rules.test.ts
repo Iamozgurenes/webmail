@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { Email, Mailbox } from '@/lib/jmap/types';
 import type { FilterRule } from '@/lib/jmap/sieve-types';
 import {
+  addSendersToRule,
   applyQuickRule,
   buildPrefillRule,
   buildPresetRule,
@@ -17,9 +18,11 @@ import {
   sharedDomain,
   sharedListId,
   stripSubjectPrefixes,
+  takesSenders,
   type QuickRuleSubject,
   type Translate,
 } from '../quick-rules';
+import { generateScript } from '@/lib/sieve/generator';
 
 /** Renders "key {a=1,b=2}" so assertions can see what was asked for. */
 const t: Translate = (key, values) =>
@@ -49,6 +52,98 @@ function rule(overrides: Partial<FilterRule>): FilterRule {
     ...overrides,
   };
 }
+
+describe('addSendersToRule', () => {
+  it('extends an existing exact From condition without changing the rest of the rule', () => {
+    const original = rule({ matchType: 'any', name: 'Receipts' });
+    const result = addSendersToRule(original, [
+      { email: 'ANNA@ACME.COM' },
+      { email: 'bob@acme.com' },
+    ]);
+    expect(result.added).toEqual(['bob@acme.com']);
+    expect(result.rule).toMatchObject({
+      id: original.id,
+      name: original.name,
+      enabled: original.enabled,
+      matchType: 'any',
+      actions: original.actions,
+      stopProcessing: original.stopProcessing,
+      conditions: [{ field: 'from', comparator: 'address_is', value: ['anna@acme.com', 'bob@acme.com'] }],
+    });
+    expect(original.conditions[0].value).toBe('anna@acme.com');
+  });
+
+  it('adds a From condition as an alternative to a single other condition', () => {
+    const original = rule({
+      matchType: 'all',
+      conditions: [{ field: 'subject', comparator: 'contains', value: 'invoice' }],
+    });
+    const result = addSendersToRule(original, [{ email: 'bob@acme.com' }]);
+    expect(result.added).toEqual(['bob@acme.com']);
+    // "all" of one condition is the same as "any"; "all" of two would only
+    // match Bob's invoices and drop everyone else's.
+    expect(result.rule.matchType).toBe('any');
+    expect(result.rule.conditions).toEqual([
+      { field: 'subject', comparator: 'contains', value: 'invoice' },
+      { field: 'from', comparator: 'address_is', value: 'bob@acme.com' },
+    ]);
+    expect(generateScript([result.rule])).toContain(
+      'if anyof(header :contains "Subject" "invoice", address :is "From" "bob@acme.com") {',
+    );
+  });
+
+  it('adds a From condition to a rule that matches any of several conditions', () => {
+    const original = rule({
+      matchType: 'any',
+      conditions: [
+        { field: 'subject', comparator: 'contains', value: 'invoice' },
+        { field: 'to', comparator: 'contains', value: 'billing@' },
+      ],
+    });
+    const result = addSendersToRule(original, [{ email: 'bob@acme.com' }]);
+    expect(result.rule.matchType).toBe('any');
+    expect(result.rule.conditions).toHaveLength(3);
+  });
+
+  it('leaves a rule that needs all of several conditions alone, unless it lists senders', () => {
+    const both = rule({
+      matchType: 'all',
+      conditions: [
+        { field: 'subject', comparator: 'contains', value: 'invoice' },
+        { field: 'to', comparator: 'contains', value: 'billing@' },
+      ],
+    });
+    expect(takesSenders(both)).toBe(false);
+    expect(addSendersToRule(both, [{ email: 'bob@acme.com' }])).toEqual({ rule: both, added: [] });
+    expect(takesSenders(rule({ matchType: 'any', conditions: [] }))).toBe(false);
+
+    const listed = rule({
+      matchType: 'all',
+      conditions: [
+        { field: 'from', comparator: 'address_is', value: 'anna@acme.com' },
+        { field: 'subject', comparator: 'contains', value: 'invoice' },
+      ],
+    });
+    expect(takesSenders(listed)).toBe(true);
+    const result = addSendersToRule(listed, [{ email: 'bob@acme.com' }]);
+    expect(result.rule.matchType).toBe('all');
+    expect(generateScript([result.rule])).toContain(
+      'if allof(address :is "From" ["anna@acme.com", "bob@acme.com"], header :contains "Subject" "invoice") {',
+    );
+  });
+
+  it('deduplicates case-insensitively and reports when every sender is already present', () => {
+    const original = rule({ conditions: [{
+      field: 'from', comparator: 'address_is', value: ['anna@acme.com', 'bob@acme.com'],
+    }] });
+    const result = addSendersToRule(original, [
+      { email: 'ANNA@ACME.COM' },
+      { email: 'Bob@Acme.com' },
+    ]);
+    expect(result.rule).toBe(original);
+    expect(result.added).toEqual([]);
+  });
+});
 
 describe('collectSenders', () => {
   it('keeps the display name and lower-cases the address', () => {
@@ -173,6 +268,11 @@ describe('preset rules', () => {
     expect(r.stopProcessing).toBe(true);
     expect(r.matchType).toBe('all');
     expect(buildPrefillRule(subjectFor([]), t, 'id').conditions).toEqual([]);
+  });
+
+  it('also moves mail marked as spam when it is made from a message in Spam', () => {
+    expect(buildPrefillRule(several, t, 'id', { fromSpam: true }).includeSpam).toBe(true);
+    expect(buildPrefillRule(several, t, 'id').includeSpam).toBeUndefined();
   });
 });
 
@@ -338,23 +438,46 @@ describe('buildSuggestions', () => {
     to: [{ name: 'Me', email: 'ME@acme.com' }],
     cc: [],
   } as unknown as Email;
+  // The account's sign-in address; alias@me.org is a second identity.
+  const main = new Set(['me@acme.com']);
 
-  it('offers subject, own address, List-Id and domain', () => {
-    const suggestions = buildSuggestions(anchor, subjectFor([from('anna@acme.com')], 'news.acme.com'), own, t);
-    expect(suggestions.map(s => s.id)).toEqual(['subject', 'to', 'list', 'domain']);
-    // A comma would split a plain value into a list in the editor.
-    expect(suggestions[0].condition).toEqual({ field: 'subject', comparator: 'contains', value: ['Weekly report, March'] });
-    expect(suggestions[1].condition).toEqual({ field: 'to', comparator: 'address_is', value: 'me@acme.com' });
-    expect(suggestions[2].condition).toEqual({ field: 'header', headerName: 'List-Id', comparator: 'contains', value: 'news.acme.com' });
-    const domain = suggestions[3];
+  // mail-p3-9: the sender and domain first, then the subject; no "To me".
+  it('offers sender, domain, subject and List-Id, and no To for mail to the account itself', () => {
+    const suggestions = buildSuggestions(anchor, subjectFor([from('anna@acme.com')], 'news.acme.com'), own, main, t);
+    expect(suggestions.map(s => s.id)).toEqual(['sender', 'domain', 'subject', 'list']);
+    const [sender, domain, subject, list] = suggestions;
+    expect(sender.label).toBe('anna@acme.com');
+    expect(sender.condition).toEqual({ field: 'from', comparator: 'address_is', value: 'anna@acme.com' });
+    expect(sender.replaces?.({ field: 'from', comparator: 'domain_is', value: 'acme.com' })).toBe(true);
     expect(domain.condition).toEqual({ field: 'from', comparator: 'domain_is', value: 'acme.com' });
     expect(domain.replaces?.({ field: 'from', comparator: 'address_is', value: 'x' })).toBe(true);
+    // A comma would split a plain value into a list in the editor.
+    expect(subject.condition).toEqual({ field: 'subject', comparator: 'contains', value: ['Weekly report, March'] });
+    expect(list.condition).toEqual({ field: 'header', headerName: 'List-Id', comparator: 'contains', value: 'news.acme.com' });
   });
 
-  it('uses Cc when that is where the user was, and skips what is missing', () => {
+  it('offers To for mail to an alias of the account', () => {
+    const toAlias = { ...anchor, to: [{ email: 'Alias@me.org' }] } as unknown as Email;
+    const suggestions = buildSuggestions(toAlias, subjectFor([from('anna@acme.com')]), own, main, t);
+    expect(suggestions.at(-1)).toMatchObject({ id: 'to', condition: { field: 'to', comparator: 'address_is', value: 'alias@me.org' } });
+  });
+
+  it('uses Cc when that is where the alias was, and skips what is missing', () => {
     const cc = { subject: '', to: [{ email: 'x@y.org' }], cc: [{ email: 'alias@me.org' }] } as unknown as Email;
-    const suggestions = buildSuggestions(cc, subjectFor([]), own, t);
+    const suggestions = buildSuggestions(cc, subjectFor([]), own, main, t);
     expect(suggestions.map(s => s.id)).toEqual(['to']);
-    expect(suggestions[0].condition.field).toBe('cc');
+    expect(suggestions[0].condition).toEqual({ field: 'cc', comparator: 'address_is', value: 'alias@me.org' });
+  });
+
+  it('offers the list or group address the mail went to when none of the user addresses is in To or Cc', () => {
+    const viaList = { subject: 'Hi', to: [{ email: 'Team@acme.com' }], cc: [] } as unknown as Email;
+    const suggestions = buildSuggestions(viaList, subjectFor([from('anna@acme.com')]), own, main, t);
+    expect(suggestions.at(-1)).toMatchObject({ id: 'to', condition: { field: 'to', value: 'team@acme.com' } });
+  });
+
+  it('names several senders by their count', () => {
+    const suggestions = buildSuggestions(anchor, subjectFor([from('anna@acme.com'), from('bob@b.org')]), own, main, t);
+    expect(suggestions[0]).toMatchObject({ id: 'sender', label: 'quick_rule_names.senders count=2' });
+    expect(suggestions.map(s => s.id)).not.toContain('domain');
   });
 });

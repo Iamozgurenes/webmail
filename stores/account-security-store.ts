@@ -1,11 +1,27 @@
 import { create } from 'zustand';
 import { debug } from '@/lib/debug';
 import { useAuthStore } from '@/stores/auth-store';
-import { stalwartJmap, requireResult, type JmapMethodResponse } from '@/lib/stalwart/jmap-passthrough';
+import { stalwartJmap, requireResult, type JmapMethodCall, type JmapMethodResponse } from '@/lib/stalwart/jmap-passthrough';
 import { isStalwartJmapPassthroughEnabled } from '@/lib/stalwart/principal';
+import { getManagementCapability } from '@/lib/stalwart/management-capability';
+import { getActiveAccountSlot } from '@/lib/auth/active-account-slot';
 import { currentStoreEpoch } from '@/lib/store-epoch';
+import { accountSecurityHooks } from '@/lib/plugin-hooks';
 
-export type EncryptionType = 'Disabled' | 'Aes128' | 'Aes256';
+// Security hooks fire only once the server confirmed the change, and carry no
+// secrets: never a password, TOTP seed or code, or an app password value.
+
+/**
+ * `Enabled` is the shape Stalwart 1.0.2 and later use: the cipher comes from
+ * the public key. `Aes128` / `Aes256` are the per-account cipher choice of
+ * Stalwart 1.0.0 and 1.0.1, which later versions reject.
+ */
+export type EncryptionType = 'Disabled' | 'Enabled' | 'Aes128' | 'Aes256';
+
+/** True for the per-account cipher types of Stalwart before 1.0.2. */
+export function isLegacyEncryptionType(type: EncryptionType): type is 'Aes128' | 'Aes256' {
+  return type === 'Aes128' || type === 'Aes256';
+}
 
 export interface EncryptionAtRestConfig {
   type: EncryptionType;
@@ -111,10 +127,28 @@ interface AccountSecurityState {
   clearState: () => void;
 }
 
-function getPrimaryAccountId(): string {
+/** Keep follow-up requests on the same account even if the active account changes while awaiting a response. */
+function getManagementContext() {
   const client = useAuthStore.getState().client;
   if (!client) throw new Error('Not authenticated');
-  return client.getAccountId();
+  const accountId = client.getAccountId();
+  const capability = getManagementCapability(client, accountId);
+  if (!capability) throw new Error('Account management is not supported by this account');
+  // An account without a stored slot uses the legacy primary session (slot 0).
+  const slot = getActiveAccountSlot() ?? 0;
+  const epoch = currentStoreEpoch();
+  const options = { slot, management: { accountId, capability } };
+  return {
+    accountId,
+    request: (calls: JmapMethodCall[]) => {
+      // A cleared account's cookie slot may already belong to a new session.
+      if (currentStoreEpoch() !== epoch) throw new Error('Account management context changed');
+      return stalwartJmap(calls, options);
+    },
+    isCurrent: () => currentStoreEpoch() === epoch &&
+      useAuthStore.getState().client?.getAccountId() === accountId &&
+      (getActiveAccountSlot() ?? 0) === slot,
+  };
 }
 
 /**
@@ -144,7 +178,7 @@ function credentialFromResult(raw: Record<string, unknown>): AppPasswordInfo {
   };
 }
 
-function publicKeyFromResult(raw: Record<string, unknown>): PublicKeyInfo {
+function publicKeyFromResult(raw: Record<string, unknown>, accountId: string): PublicKeyInfo {
   const emailAddresses = raw.emailAddresses && typeof raw.emailAddresses === 'object'
     ? Object.keys(raw.emailAddresses as Record<string, unknown>)
     : Array.isArray(raw.emailAddresses)
@@ -153,7 +187,7 @@ function publicKeyFromResult(raw: Record<string, unknown>): PublicKeyInfo {
 
   return {
     id: String(raw.id ?? ''),
-    accountId: raw.accountId ? String(raw.accountId) : getPrimaryAccountId(),
+    accountId: raw.accountId ? String(raw.accountId) : accountId,
     description: typeof raw.description === 'string' ? raw.description : '',
     key: typeof raw.key === 'string' ? raw.key : '',
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : null,
@@ -166,6 +200,9 @@ function ipsToMap(ips?: string[]): Record<string, true> | undefined {
   if (!ips || ips.length === 0) return undefined;
   return Object.fromEntries(ips.map((ip) => [ip, true]));
 }
+
+/** PublicKey properties Stalwart 1.0.2 and later take from the key itself. */
+const SERVER_SET_KEY_PROPERTIES = ['emailAddresses', 'expiresAt'];
 
 function emailsToMap(emails?: string[]): Record<string, true> | undefined {
   if (!emails || emails.length === 0) return undefined;
@@ -180,6 +217,24 @@ function buildCreateBody(input: AppCredentialInput): Record<string, unknown> {
   return body;
 }
 
+/**
+ * The permissions Stalwart names when it refuses a credential, from its
+ * "You are not authorized to grant permissions: a, b, c and 3 more". Null for
+ * any other refusal.
+ */
+function refusedGrantPermissions(description: string | undefined): string[] | null {
+  const match = /^You are not authorized to grant permissions: (.+)$/.exec(description ?? '');
+  if (!match) return null;
+  return match[1].replace(/ and \d+ more$/, '').split(', ').map((name) => name.trim()).filter(Boolean);
+}
+
+/**
+ * Rounds of leaving out what the server refused. Stalwart names up to five
+ * per answer; a session that lacks more than this many is not one to make
+ * credentials from.
+ */
+const MAX_GRANT_ROUNDS = 10;
+
 type SetMethod = 'x:AppPassword/set' | 'x:ApiKey/set';
 
 type StoreGet = () => AccountSecurityState;
@@ -191,27 +246,45 @@ async function createCredential(
   method: SetMethod,
   input: AppCredentialInput,
   fallbackError: string,
+  onCreated?: () => void,
 ): Promise<{ id: string; secret: string }> {
   set({ isSaving: true, error: null });
   try {
-    const accountId = getPrimaryAccountId();
+    const { accountId, request } = getManagementContext();
     const tmpId = 'new';
-    const responses = await stalwartJmap([
-      [method, { accountId, create: { [tmpId]: buildCreateBody(input) } }, '0'],
-    ]);
-    const result = requireResult<{
-      created?: Record<string, { id: string; secret: string; createdAt?: string }>;
-      notCreated?: Record<string, { type: string; description?: string }>;
-    }>(responses, method);
+    // Without `permissions` the credential gets all of the account's. A
+    // session that holds less (an OAuth sign-in without Stalwart's "full"
+    // scope) may not grant that, so leave out what the server names as
+    // refused and ask again (Stalwart's `Disable`).
+    const leftOut: Record<string, true> = {};
+    let created: { id: string; secret: string } | undefined;
+    for (let round = 0; !created; round++) {
+      const body = buildCreateBody(input);
+      if (round > 0) body.permissions = { '@type': 'Disable', permissions: { ...leftOut } };
+      const responses = await request([
+        [method, { accountId, create: { [tmpId]: body } }, '0'],
+      ]);
+      const result = requireResult<{
+        created?: Record<string, { id: string; secret: string; createdAt?: string }>;
+        notCreated?: Record<string, { type: string; description?: string }>;
+      }>(responses, method);
 
-    const notCreated = result.notCreated?.[tmpId];
-    if (notCreated) {
-      throw new Error(notCreated.description || notCreated.type || fallbackError);
+      const notCreated = result.notCreated?.[tmpId];
+      if (notCreated) {
+        const refused = notCreated.type === 'forbidden' && round < MAX_GRANT_ROUNDS
+          ? refusedGrantPermissions(notCreated.description)?.filter((name) => !leftOut[name])
+          : null;
+        if (!refused?.length) throw new Error(notCreated.description || notCreated.type || fallbackError);
+        for (const name of refused) leftOut[name] = true;
+        continue;
+      }
+      created = result.created?.[tmpId];
+      if (!created) break;
     }
-    const created = result.created?.[tmpId];
     if (!created?.id || !created.secret) {
       throw new Error(`Server did not return created credential`);
     }
+    onCreated?.();
 
     await get().fetchAuthInfo();
     set({ isSaving: false });
@@ -225,19 +298,28 @@ async function createCredential(
   }
 }
 
+/** The server's /set answer lists `id` as destroyed. */
+function wasDestroyed(responses: JmapMethodResponse[], method: string, id: string): boolean {
+  const match = responses.find((r) => r[0] === method);
+  const destroyed = (match?.[1] as { destroyed?: unknown } | undefined)?.destroyed;
+  return Array.isArray(destroyed) && destroyed.includes(id);
+}
+
 async function removeCredential(
   get: StoreGet,
   set: StoreSet,
   method: SetMethod,
   id: string,
   fallbackError: string,
+  onRemoved?: () => void,
 ): Promise<void> {
   set({ isSaving: true, error: null });
   try {
-    const accountId = getPrimaryAccountId();
-    await stalwartJmap([
+    const { accountId, request } = getManagementContext();
+    const responses = await request([
       [method, { accountId, destroy: [id] }, '0'],
     ]);
+    if (onRemoved && wasDestroyed(responses, method, id)) onRemoved();
     await get().fetchAuthInfo();
     set({ isSaving: false });
   } catch (error) {
@@ -333,7 +415,7 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
       // Every management call below goes through the server-side passthrough;
       // when the operator switched it off, behave like a non-Stalwart server. (#904)
       const isStalwart =
-        !!client.hasAccountCapability?.('urn:stalwart:jmap') &&
+        getManagementCapability(client) !== null &&
         (await isStalwartJmapPassthroughEnabled());
       set({ isStalwart, isProbing: false });
       return isStalwart;
@@ -348,8 +430,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
     const set = setWhileCurrent();
     set({ isLoadingAuth: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      const responses = await stalwartJmap([
+      const { accountId, request } = getManagementContext();
+      const responses = await request([
         ['x:AccountPassword/get', { accountId, ids: ['singleton'] }, '0'],
         ['x:AppPassword/query', { accountId }, '1'],
         ['x:ApiKey/query', { accountId }, '2'],
@@ -376,7 +458,7 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
       let appPasswords: AppPasswordInfo[] = [];
       let apiKeys: ApiKeyInfo[] = [];
       if (followUps.length) {
-        const followUpResponses = await stalwartJmap(followUps);
+        const followUpResponses = await request(followUps);
         if (appPwQuery.ids?.length) {
           const r = requireResult<{ list: Array<Record<string, unknown>> }>(followUpResponses, 'x:AppPassword/get');
           appPasswords = (r.list ?? []).map(credentialFromResult);
@@ -401,8 +483,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
     const set = setWhileCurrent();
     set({ isLoadingCrypto: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      const responses = await stalwartJmap([
+      const { accountId, request } = getManagementContext();
+      const responses = await request([
         [
           'x:AccountSettings/get',
           {
@@ -421,7 +503,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
       const settings = result.list?.[0];
       const enc = settings?.encryptionAtRest ?? {};
 
-      // The backend returns type via "@type" (e.g. "Disabled", "Aes128", "Aes256")
+      // The backend returns type via "@type": "Disabled", "Enabled" (Stalwart
+      // 1.0.2 and later), or "Aes128" / "Aes256" (1.0.0 and 1.0.1)
       const rawType = String(enc['@type'] ?? 'Disabled') as EncryptionType;
       const publicKeyId = typeof enc.publicKey === 'string' ? enc.publicKey : null;
       const encryptOnAppend = Boolean(enc.encryptOnAppend);
@@ -448,49 +531,60 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   updateEncryptionAtRest: async ({ type, publicKeyId, encryptOnAppend = false, allowSpamTraining = false }) => {
     set({ isSaving: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      let encryptionAtRestPayload: Record<string, unknown>;
+      const { accountId, request } = getManagementContext();
 
+      type SetError = { type: string; description?: string; properties?: string[] };
+      const send = async (encryptionAtRest: Record<string, unknown>): Promise<SetError | undefined> => {
+        const responses = await request([
+          [
+            'x:AccountSettings/set',
+            { accountId, update: { singleton: { encryptionAtRest } } },
+            '0',
+          ],
+        ]);
+        const result = requireResult<{
+          updated?: Record<string, unknown>;
+          notUpdated?: Record<string, SetError>;
+        }>(responses, 'x:AccountSettings/set');
+        return result.notUpdated?.singleton;
+      };
+
+      let notUpdated: SetError | undefined;
       if (type === 'Disabled') {
-        encryptionAtRestPayload = {
-          '@type': 'Disabled',
-        };
+        notUpdated = await send({ '@type': 'Disabled' });
       } else {
         if (!publicKeyId) {
           throw new Error('A Public Key ID is required to enable encryption.');
         }
-        encryptionAtRestPayload = {
-          '@type': type,
+        // Stalwart 1.0.2 replaced the per-account cipher (Aes128 / Aes256)
+        // with `Enabled`, and the server does not say which version it runs.
+        // Use the shape the server last reported, `Enabled` when unknown, and
+        // retry once with the other shape when the server refuses the type.
+        const legacyType = isLegacyEncryptionType(type) ? type : 'Aes256';
+        const current = get().encryptionConfig.type;
+        const shapes: EncryptionType[] = isLegacyEncryptionType(current)
+          ? [legacyType, 'Enabled']
+          : ['Enabled', legacyType];
+        const payload = (shape: EncryptionType) => ({
+          '@type': shape,
           publicKey: publicKeyId,
           encryptOnAppend,
           allowSpamTraining,
-        };
+        });
+        const isTypeRefused = (err: SetError) =>
+          Boolean(err.properties?.includes('encryptionAtRest')) &&
+          (!err.description || err.description.includes('@type'));
+
+        notUpdated = await send(payload(shapes[0]));
+        if (notUpdated && isTypeRefused(notUpdated)) {
+          notUpdated = await send(payload(shapes[1]));
+        }
       }
 
-      const responses = await stalwartJmap([
-        [
-          'x:AccountSettings/set',
-          {
-            accountId,
-            update: {
-              singleton: {
-                encryptionAtRest: encryptionAtRestPayload,
-              },
-            },
-          },
-          '0',
-        ],
-      ]);
-
-      const result = requireResult<{
-        updated?: Record<string, unknown>;
-        notUpdated?: Record<string, { type: string; description?: string }>;
-      }>(responses, 'x:AccountSettings/set');
-
-      const notUpdated = result.notUpdated?.singleton;
       if (notUpdated) {
         throw new Error(notUpdated.description || notUpdated.type || 'Failed to update encryption settings');
       }
+      void accountSecurityHooks.onEncryptionChange.emit({ enabled: type !== 'Disabled' });
 
       // Refresh settings after success
       await get().fetchCryptoInfo();
@@ -510,16 +604,18 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
     try {
       // Without the passthrough (operator switched it off, or the static Lite
       // build) the principal cannot be read at all; skip the round trip and
-      // leave the aliases unknown, as for a non-Stalwart server. (#904)
-      if (!(await isStalwartJmapPassthroughEnabled())) {
+      // leave the aliases unknown, as for a non-Stalwart server. (#904) The
+      // demo has no server session either: the passthrough only answers
+      // "Not authenticated" there.
+      if (useAuthStore.getState().isDemoMode || !(await isStalwartJmapPassthroughEnabled())) {
         set({ isLoadingPrincipal: false });
         return;
       }
-      const accountId = getPrimaryAccountId();
+      const { accountId, request } = getManagementContext();
       // The name comes from x:AccountSettings, which every user can read.
       // x:Account/get (aliases, quota, roles) is admin-only; its "forbidden"
       // arrives as the second response and leaves those fields unknown.
-      const responses = await stalwartJmap([
+      const responses = await request([
         ['x:AccountSettings/get', { accountId, ids: ['singleton'] }, 's'],
         ['x:Account/get', { accountId, ids: [accountId] }, '0'],
       ]);
@@ -583,8 +679,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   changePassword: async (currentPassword, newPassword, otpCode) => {
     set({ isSaving: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      const responses = await stalwartJmap([
+      const { accountId, request, isCurrent } = getManagementContext();
+      const responses = await request([
         [
           'x:AccountPassword/set',
           {
@@ -601,10 +697,11 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
         ],
       ]);
       requireAccountPasswordUpdate(responses, 'Failed to change password');
+      void accountSecurityHooks.onPasswordChange.emit({});
       // The session still authenticates with the old password; switch it over
       // so the next request does not bounce the user to the login page.
       try {
-        await useAuthStore.getState().updateBasicPassword(newPassword);
+        if (isCurrent()) await useAuthStore.getState().updateBasicPassword(newPassword);
       } catch (error) {
         debug.warn('auth', 'Password changed, but the session could not switch to it:', error);
       }
@@ -621,8 +718,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   updateDisplayName: async (displayName) => {
     set({ isSaving: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      const responses = await stalwartJmap([
+      const { accountId, request } = getManagementContext();
+      const responses = await request([
         [
           'x:AccountSettings/set',
           { accountId, update: { singleton: { description: displayName } } },
@@ -633,6 +730,7 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
         responses, 'x:AccountSettings/set',
       ).notUpdated?.singleton;
       if (failed) throw new Error(failed.description || failed.type || 'Failed to update display name');
+      void accountSecurityHooks.onDisplayNameChange.emit({ displayName });
       set({ displayName, isSaving: false });
     } catch (error) {
       set({
@@ -646,8 +744,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   enableTotp: async (currentPassword, otpUrl, otpCode) => {
     set({ isSaving: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      const responses = await stalwartJmap([
+      const { accountId, request } = getManagementContext();
+      const responses = await request([
         [
           'x:AccountPassword/set',
           {
@@ -663,6 +761,7 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
         ],
       ]);
       requireAccountPasswordUpdate(responses, 'Failed to enable TOTP');
+      void accountSecurityHooks.onTotpChange.emit({ enabled: true });
       set({ otpEnabled: true, isSaving: false });
     } catch (error) {
       set({
@@ -676,8 +775,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   disableTotp: async (currentPassword, otpCode) => {
     set({ isSaving: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      const responses = await stalwartJmap([
+      const { accountId, request } = getManagementContext();
+      const responses = await request([
         [
           'x:AccountPassword/set',
           {
@@ -693,6 +792,7 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
         ],
       ]);
       requireAccountPasswordUpdate(responses, 'Failed to disable TOTP');
+      void accountSecurityHooks.onTotpChange.emit({ enabled: false });
       set({ otpEnabled: false, isSaving: false });
     } catch (error) {
       set({
@@ -704,11 +804,13 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   },
 
   createAppPassword: async (input) => {
-    return createCredential(get, set, 'x:AppPassword/set', input, 'Failed to create app password');
+    return createCredential(get, set, 'x:AppPassword/set', input, 'Failed to create app password',
+      () => void accountSecurityHooks.onAppPasswordChange.emit({ change: 'created' }));
   },
 
   removeAppPassword: async (id) => {
-    return removeCredential(get, set, 'x:AppPassword/set', id, 'Failed to remove app password');
+    return removeCredential(get, set, 'x:AppPassword/set', id, 'Failed to remove app password',
+      () => void accountSecurityHooks.onAppPasswordChange.emit({ change: 'removed' }));
   },
 
   createApiKey: async (input) => {
@@ -723,8 +825,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
     const set = setWhileCurrent();
     set({ isLoadingPublicKeys: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      const queryResponses = await stalwartJmap([
+      const { accountId, request } = getManagementContext();
+      const queryResponses = await request([
         ['x:PublicKey/query', { accountId }, '0'],
       ]);
 
@@ -735,12 +837,12 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
         return;
       }
 
-      const getResponses = await stalwartJmap([
+      const getResponses = await request([
         ['x:PublicKey/get', {accountId, ids: queryResult.ids }, '0'],
       ]);
       const getResult = requireResult<{ list: Array<Record<string, unknown>> }>(getResponses, 'x:PublicKey/get');
 
-      const publicKeys = (getResult.list ?? []).map(publicKeyFromResult);
+      const publicKeys = (getResult.list ?? []).map((key) => publicKeyFromResult(key, accountId));
       set({ publicKeys, isLoadingPublicKeys: false });
     } catch (error) {
       debug.error('Failed to fetch public keys:', error);
@@ -754,38 +856,51 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   createPublicKey: async (input) => {
     set({ isSaving: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
+      const { accountId, request } = getManagementContext();
       const tmpId = 'new1';
 
       const createPayload: Record<string, unknown> = {
         description: input.description,
         key: input.key,
-        emailAddresses: emailsToMap(input.emailAddresses) ?? {},
       };
+
+      // Stalwart 1.0.2 and later read the addresses and the expiry from the
+      // key itself and refuse any value here ("Cannot modify server set
+      // property"), even an empty one. They are only sent when a caller names
+      // them, and both are dropped in one retry when the server refuses one
+      // (Stalwart names only the first refused property).
+      const emailAddresses = emailsToMap(input.emailAddresses);
+      if (emailAddresses) createPayload.emailAddresses = emailAddresses;
 
       if (input.expiresAt) {
         createPayload.expiresAt = input.expiresAt;
       }
 
-      const responses = await stalwartJmap([
-        [
-          'x:PublicKey/set',
-          {
-            accountId,
-            create: {
-              [tmpId]: createPayload,
-            },
-          },
-          '0',
-        ],
-      ]);
+      type SetError = { type: string; description?: string; properties?: string[] };
+      const send = async (payload: Record<string, unknown>) => {
+        const responses = await request([
+          ['x:PublicKey/set', { accountId, create: { [tmpId]: payload } }, '0'],
+        ]);
+        return requireResult<{
+          created?: Record<string, { id: string }>;
+          notCreated?: Record<string, SetError>;
+        }>(responses, 'x:PublicKey/set');
+      };
 
-      const result = requireResult<{
-        created?: Record<string, { id: string }>;
-        notCreated?: Record<string, { type: string; description?: string }>;
-      }>(responses, 'x:PublicKey/set');
+      let result = await send(createPayload);
+      let notCreated = result.notCreated?.[tmpId];
+      const refused = notCreated?.properties ?? [];
+      if (
+        notCreated?.type === 'invalidPatch' &&
+        refused.length > 0 &&
+        refused.every((p) => SERVER_SET_KEY_PROPERTIES.includes(p) && p in createPayload)
+      ) {
+        const retryPayload = { ...createPayload };
+        for (const p of SERVER_SET_KEY_PROPERTIES) delete retryPayload[p];
+        result = await send(retryPayload);
+        notCreated = result.notCreated?.[tmpId];
+      }
 
-      const notCreated = result.notCreated?.[tmpId];
       if (notCreated) {
         throw new Error(notCreated.description || notCreated.type || 'Failed to create public key');
       }
@@ -810,8 +925,8 @@ export const useAccountSecurityStore = create<AccountSecurityState>()((set, get)
   removePublicKey: async (id) => {
     set({ isSaving: true, error: null });
     try {
-      const accountId = getPrimaryAccountId();
-      await stalwartJmap([
+      const { accountId, request } = getManagementContext();
+      await request([
         [
           'x:PublicKey/set',
           {

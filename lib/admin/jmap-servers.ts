@@ -1,8 +1,8 @@
 /**
  * Multi-server JMAP support: schema, parsing, lookup, and redaction helpers.
  */
+import { isDesktopTrustedServer } from '@/lib/desktop/trusted-servers';
 
-import { toAsciiDomain } from '@/lib/idn';
 
 export interface JmapServerOAuthConfig {
   clientId?: string;
@@ -10,6 +10,8 @@ export interface JmapServerOAuthConfig {
   clientSecret?: string;
   /** Text of this server's sign-in button, e.g. "Sign in with Google"; the generic SSO label otherwise. */
   buttonLabel?: string;
+  /** The provider's logout URL, used instead of a discovered end_session_endpoint (#1279). Never sent to the browser. */
+  endSessionUrl?: string;
 }
 
 export interface JmapServerEntry {
@@ -17,7 +19,34 @@ export interface JmapServerEntry {
   label: string;
   url: string;
   domains?: string[];
-  oauth?: JmapServerOAuthConfig;
+  /**
+   * The server's superusers may open the admin console without the admin
+   * password (stalwartAdminAccess "auto"), as those of the instance's own
+   * server (jmapServerUrl) may. Off unless the admin sets it: a listed server
+   * may be run by someone else. Never sent to the browser outside the admin
+   * dashboard.
+   */
+  adminAccess?: boolean;
+  /**
+   * Where Bulwark's own server reaches this server, when `url` (what browsers
+   * use) doesn't work from inside its network (#1294). Never sent to the
+   * browser outside the admin dashboard.
+   */
+  internalUrl?: string;
+  /**
+   * Only as an extra account, next to a sign-in to a server that isn't
+   * extra-only (#1687): left off the sign-in page and refused by the sign-in
+   * routes without one (lib/auth/extra-account.ts). For a legacy-proxy.
+   */
+  extraAccountOnly?: boolean;
+  oauth?: JmapServerOAuthConfig & {
+    /**
+     * Set on the admin dashboard's view of an entry instead of the secret
+     * itself: an admin session may change the secret but never read it
+     * back. Never persisted.
+     */
+    hasClientSecret?: boolean;
+  };
 }
 
 export interface PublicJmapServerEntry {
@@ -25,6 +54,8 @@ export interface PublicJmapServerEntry {
   label: string;
   url: string;
   domains: string[];
+  /** Offered when adding an account, not on the first sign-in. */
+  extraAccountOnly?: boolean;
   oauth?: {
     clientId?: string;
     issuerUrl?: string;
@@ -84,23 +115,52 @@ export function parseJmapServers(raw: unknown): JmapServerEntry[] {
       const issuerUrl = typeof o.issuerUrl === 'string' ? trimUrl(o.issuerUrl) : '';
       const clientSecret = typeof o.clientSecret === 'string' ? o.clientSecret : '';
       const buttonLabel = typeof o.buttonLabel === 'string' ? o.buttonLabel.trim().slice(0, 64) : '';
-      if (clientId || issuerUrl || clientSecret) {
+      // Kept as written: some providers' logout path ends in a slash.
+      const endSessionUrl = typeof o.endSessionUrl === 'string' ? o.endSessionUrl.trim() : '';
+      if (clientId || issuerUrl || clientSecret || endSessionUrl) {
         oauth = {};
         if (clientId) oauth.clientId = clientId;
         if (issuerUrl && isHttpUrl(issuerUrl)) oauth.issuerUrl = issuerUrl;
         if (clientSecret) oauth.clientSecret = clientSecret;
         if (buttonLabel) oauth.buttonLabel = buttonLabel;
+        if (endSessionUrl && isHttpUrl(endSessionUrl)) oauth.endSessionUrl = endSessionUrl;
       }
     }
+    const internalUrl = typeof e.internalUrl === 'string' ? trimUrl(e.internalUrl) : '';
     out.push({
       id,
       label: label || id,
       url,
       ...(domains.length > 0 ? { domains } : {}),
+      ...(internalUrl && isHttpUrl(internalUrl) ? { internalUrl } : {}),
       ...(oauth ? { oauth } : {}),
+      // Only an explicit true: anything else is the default, off.
+      ...(e.adminAccess === true ? { adminAccess: true } : {}),
+      ...(e.extraAccountOnly === true ? { extraAccountOnly: true } : {}),
     });
   }
   return out;
+}
+
+/**
+ * Whether a superuser of `serverUrl` counts as an admin of this webmail: the
+ * instance's own server (`globalServerUrl`; without one, the only entry of a
+ * list of one), or a listed server the admin marked with `adminAccess`. URLs
+ * compare like {@link findServerByUrl}: scheme, host in any letter case, path
+ * without trailing slashes.
+ */
+export function grantsAdminAccess(
+  serverUrl: string,
+  globalServerUrl: string | null | undefined,
+  servers: JmapServerEntry[],
+): boolean {
+  const target = normalizeUrl(serverUrl);
+  if (globalServerUrl) {
+    if (normalizeUrl(globalServerUrl) === target) return true;
+  } else if (servers.length === 1 && normalizeUrl(servers[0].url) === target) {
+    return true;
+  }
+  return servers.some((s) => s.adminAccess === true && normalizeUrl(s.url) === target);
 }
 
 /**
@@ -120,6 +180,7 @@ export function redactJmapServers(servers: JmapServerEntry[]): PublicJmapServerE
     label: s.label,
     url: s.url,
     domains: s.domains ?? [],
+    ...(s.extraAccountOnly ? { extraAccountOnly: true } : {}),
     ...(s.oauth && (s.oauth.clientId || s.oauth.issuerUrl)
       ? {
           oauth: {
@@ -132,12 +193,54 @@ export function redactJmapServers(servers: JmapServerEntry[]): PublicJmapServerE
   }));
 }
 
+/**
+ * The admin dashboard's view: every field except the per-server OAuth client
+ * secret, which is replaced by `hasClientSecret`. The dashboard shows the
+ * global client secret and the session secret the same way (`hasValue`), so
+ * that a stolen admin session cannot lift the secrets in one request.
+ */
+export function redactJmapServersForAdmin(servers: JmapServerEntry[]): JmapServerEntry[] {
+  return servers.map((s) => {
+    if (!s.oauth) return s;
+    const { clientSecret, hasClientSecret: _ignored, ...rest } = s.oauth;
+    void _ignored;
+    return { ...s, oauth: { ...rest, ...(clientSecret ? { hasClientSecret: true } : {}) } };
+  });
+}
+
+/**
+ * Complete a dashboard-submitted server list with the client secrets already
+ * stored. The dashboard never holds the secret, so an entry that still has an
+ * OAuth block but names no `clientSecret` keeps the stored one; an explicit
+ * empty string clears it, and dropping the OAuth block drops the secret with
+ * it. Operates on the raw request value so the caller can still validate it.
+ */
+export function withStoredClientSecrets(incoming: unknown, stored: JmapServerEntry[]): unknown {
+  if (!Array.isArray(incoming)) return incoming;
+  const secrets = new Map<string, string>();
+  for (const entry of stored) {
+    if (entry.oauth?.clientSecret) secrets.set(entry.id, entry.oauth.clientSecret);
+  }
+  return incoming.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    const e = item as Record<string, unknown>;
+    if (typeof e.id !== 'string' || !e.oauth || typeof e.oauth !== 'object') return item;
+    const o = e.oauth as Record<string, unknown>;
+    const { hasClientSecret: _flag, ...oauth } = o;
+    void _flag;
+    const storedSecret = secrets.get(e.id.trim());
+    if (oauth.clientSecret === undefined && storedSecret) oauth.clientSecret = storedSecret;
+    return { ...e, oauth };
+  });
+}
+
 export function findServerById(servers: JmapServerEntry[], id: string | null | undefined): JmapServerEntry | undefined {
   if (!id) return undefined;
   return servers.find((s) => s.id === id);
 }
 
-function normalizeUrl(url: string): string {
+/** The form two server URLs are compared in: host lower-cased, no trailing slash. */
+export function normalizeUrl(url: string): string {
   try {
     const u = new URL(trimUrl(url));
     return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}`;
@@ -150,22 +253,6 @@ export function findServerByUrl(servers: JmapServerEntry[], url: string | null |
   if (!url) return undefined;
   const target = normalizeUrl(url);
   return servers.find((s) => normalizeUrl(s.url) === target);
-}
-
-function domainKey(domain: string): string {
-  return toAsciiDomain(domain) ?? domain.trim().toLowerCase();
-}
-
-/**
- * Find the server whose `domains` array matches the given email's domain
- * (case-insensitive, IDN domains compared in their ASCII form).
- */
-export function findServerByEmailDomain(servers: JmapServerEntry[], email: string | null | undefined): JmapServerEntry | undefined {
-  if (!email || !email.includes('@')) return undefined;
-  const domain = email.split('@')[1]?.trim();
-  if (!domain) return undefined;
-  const key = domainKey(domain);
-  return servers.find((s) => (s.domains ?? []).some((d) => domainKey(d) === key));
 }
 
 /**
@@ -188,6 +275,10 @@ export function resolveTrustedJmapUrl(
   }
   const matched = servers.find((s) => normalizeUrl(s.url) === target);
   if (matched) return matched.url;
+  // A server the user approved in the desktop app. Spelled out, not IS_DESKTOP_BUILD:
+  // only this form lets the bundler drop the branch and the module behind it, so
+  // that no other build holds this path at all (scripts/standalone-guard.mjs checks).
+  if (process.env.NEXT_PUBLIC_BULWARK_DESKTOP === '1' && isDesktopTrustedServer(requestedUrl)) return trimUrl(requestedUrl);
   // No match - caller decides whether to honor the request anyway (e.g. when
   // allowCustomJmapEndpoint is enabled).
   return null;

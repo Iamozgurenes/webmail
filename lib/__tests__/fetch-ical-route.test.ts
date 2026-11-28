@@ -52,11 +52,48 @@ describe('POST /api/fetch-ical', () => {
   beforeEach(() => {
     mockCreds.mockReset();
     guardedFetch.mockReset();
+    vi.stubEnv('ICAL_ALLOWED_LOCAL_ORIGINS', '');
     mockCreds.mockResolvedValue({ serverUrl: 'https://mail.example.com', authHeader: 'Basic x', username: 'u' });
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  it('applies the configured allowlist to any signed-in user', async () => {
+    vi.stubEnv('ICAL_ALLOWED_LOCAL_ORIGINS', 'http://10.0.0.5:8080');
+    guardedFetch.mockResolvedValueOnce(ics());
+    const res = await POST(makeReq({ url: 'http://10.0.0.5:8080/feed.ics' }));
+    expect(res.status).toBe(200);
+    expect(guardedFetch).toHaveBeenCalledTimes(1);
+    expect(guardedFetch.mock.calls[0][0]).toBe('http://10.0.0.5:8080/feed.ics');
+    expect(guardedFetch.mock.calls[0][2]).toEqual({ allowedPrivateUrls: ['http://10.0.0.5:8080'] });
+  });
+
+  it('guards redirects even when the first URL is allowlisted', async () => {
+    vi.stubEnv('ICAL_ALLOWED_LOCAL_ORIGINS', 'http://10.0.0.5:8080');
+    guardedFetch.mockResolvedValueOnce(new Response(null, {
+      status: 302, headers: { location: 'http://10.0.0.6:8080/feed.ics' },
+    }));
+    guardedFetch.mockRejectedValueOnce(new DisallowedUrlError('http://10.0.0.6:8080/feed.ics'));
+    const res = await POST(makeReq({ url: 'http://10.0.0.5:8080/feed.ics' }));
+    expect(res.status).toBe(400);
+    expect(guardedFetch).toHaveBeenCalledTimes(2);
+    expect(guardedFetch.mock.calls[0][2]).toEqual({ allowedPrivateUrls: ['http://10.0.0.5:8080'] });
+    expect(guardedFetch.mock.calls[1][2]).toEqual({ allowedPrivateUrls: ['http://10.0.0.5:8080'] });
+    expect(guardedFetch.mock.calls[1][0]).toBe('http://10.0.0.6:8080/feed.ics');
+  });
+
+  it('hands back only calendars from a listed origin, not its other pages', async () => {
+    vi.stubEnv('ICAL_ALLOWED_LOCAL_ORIGINS', 'http://10.0.0.5:8080');
+    guardedFetch.mockResolvedValueOnce(new Response('<html>router admin</html>', { status: 200, headers: { 'content-type': 'text/html' } }));
+    const res = await POST(makeReq({ url: 'http://10.0.0.5:8080/admin' }));
+    expect(res.status).toBe(502);
+    expect(await (res as RouteResponse).json!()).toEqual({ error: 'The address did not answer with a calendar' });
+
+    // A public feed is passed on as it comes, as before.
+    guardedFetch.mockResolvedValueOnce(new Response('not a calendar', { status: 200 }));
+    expect((await POST(makeReq({ url: 'https://example.com/feed.ics' }))).status).toBe(200);
   });
 
   describe('response size limit (#692)', () => {
@@ -74,6 +111,31 @@ describe('POST /api/fetch-ical', () => {
       guardedFetch.mockResolvedValueOnce(new Response(bigBody, { status: 200, headers: { 'content-type': 'text/calendar' } }));
       const res = (await POST(makeReq({ url: 'https://calendar.example.com/feed.ics' }))) as unknown as RouteResponse;
       expect(res.status).toBe(200);
+    });
+
+    it('stops reading a chunked body at the cap instead of buffering it whole', async () => {
+      // No Content-Length: the body streams. It used to be read to the end
+      // and measured afterwards, so a feed that keeps streaming for the
+      // whole timeout grew the process by whatever arrived.
+      vi.stubEnv('ICAL_MAX_BYTES', String(64 * 1024));
+      const chunk = new Uint8Array(16 * 1024).fill(88);
+      let pulled = 0;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled++;
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      guardedFetch.mockResolvedValueOnce(new Response(body, { status: 200, headers: { 'content-type': 'text/calendar' } }));
+      const res = (await POST(makeReq({ url: 'https://calendar.example.com/feed.ics' }))) as unknown as RouteResponse;
+      expect(res.status).toBe(413);
+      expect(cancelled).toBe(true);
+      // Five chunks cross the 64 KiB cap; a handful more may be in flight.
+      expect(pulled).toBeLessThan(12);
     });
 
     it('honours ICAL_MAX_BYTES to lower the cap via content-length', async () => {
@@ -100,7 +162,7 @@ describe('POST /api/fetch-ical', () => {
     expect(guardedFetch).toHaveBeenCalledTimes(1);
     expect(guardedFetch).toHaveBeenCalledWith(
       'https://calendar.example.com/feed.ics',
-      expect.objectContaining({ headers: expect.objectContaining({ 'User-Agent': 'JMAP-Webmail/1.0 Calendar-Fetcher' }) }),
+      expect.objectContaining({ headers: expect.objectContaining({ 'User-Agent': 'Bulwark-Webmail-Calendar (+https://bulwarkmail.org)' }) }),
     );
   });
 

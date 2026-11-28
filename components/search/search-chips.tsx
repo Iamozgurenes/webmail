@@ -19,6 +19,7 @@ export function SearchChips({
   className,
 }: SearchChipsProps) {
   const t = useTranslations("advanced_search");
+  const tChip = useTranslations("plugin_list");
 
   const chips: { key: keyof SearchFilters; label: string; value: string }[] = [];
 
@@ -67,6 +68,12 @@ export function SearchChips({
   if (sizeFilterBytes(filters.maxSizeKb) !== null) {
     chips.push({ key: "maxSizeKb", label: t("size_max"), value: `${filters.maxSizeKb} KB` });
   }
+  if (filters.untagged) {
+    chips.push({ key: "untagged", label: t("no_tags"), value: "" });
+  }
+  if (filters.pluginFilter) {
+    chips.push({ key: "pluginFilter", label: filters.pluginFilter.label, value: "" });
+  }
 
   if (chips.length === 0) return null;
 
@@ -87,7 +94,9 @@ export function SearchChips({
           <button
             type="button"
             onClick={() => onRemoveFilter(chip.key)}
-            className="ms-0.5 p-0.5 rounded-full hover:bg-primary/20 transition-colors"
+            aria-label={tChip("remove_filter", { label: chip.label })}
+            title={tChip("remove_filter", { label: chip.label })}
+            className="-my-1 -me-1 p-1.5 rounded-full hover:bg-primary/20 transition-colors"
           >
             <X className="w-3 h-3" />
           </button>

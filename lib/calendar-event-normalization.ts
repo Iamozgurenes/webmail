@@ -1,5 +1,5 @@
 import { parseISO } from 'date-fns';
-import type { CalendarEvent } from '@/lib/jmap/types';
+import type { CalendarEvent, CalendarLocation } from '@/lib/jmap/types';
 
 const DURATION_RE = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/;
 
@@ -37,6 +37,21 @@ export function parseDurationSeconds(duration: string | undefined): number | nul
   const seconds = parseInt(match[5] || '0', 10);
 
   return (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds;
+}
+
+/** A duration in whole minutes, 0 when there is none. */
+export function parseDuration(duration: string | undefined): number {
+  if (!duration) return 0;
+  let totalMinutes = 0;
+  const weekMatch = duration.match(/(\d+)W/);
+  const hourMatch = duration.match(/(\d+)H/);
+  const minMatch = duration.match(/(\d+)M/);
+  const dayMatch = duration.match(/(\d+)D/);
+  if (weekMatch) totalMinutes += parseInt(weekMatch[1]) * 7 * 24 * 60;
+  if (dayMatch) totalMinutes += parseInt(dayMatch[1]) * 24 * 60;
+  if (hourMatch) totalMinutes += parseInt(hourMatch[1]) * 60;
+  if (minMatch) totalMinutes += parseInt(minMatch[1]);
+  return totalMinutes;
 }
 
 export function normalizeAllDayDurationValue(duration: string | undefined): string | undefined {
@@ -78,7 +93,7 @@ export function isAllDayEventLike(event: Pick<Partial<CalendarEvent>, 'start' | 
  * Stalwart returns "recurrenceRule" (singular) instead of RFC 8984 "recurrenceRules" (plural).
  * Normalize server responses to match the client's internal type.
  */
-function normalizeStalwartPropertyNames<T extends Partial<CalendarEvent>>(event: T): T {
+export function normalizeStalwartPropertyNames<T extends Partial<CalendarEvent>>(event: T): T {
   const raw = event as Record<string, unknown>;
   let patched = false;
   const updates: Partial<CalendarEvent> = {};
@@ -113,12 +128,25 @@ function normalizeStalwartPropertyNames<T extends Partial<CalendarEvent>>(event:
   return result;
 }
 
+/**
+ * A timed event without a duration lasts zero seconds (RFC 8984 default
+ * PT0S). Stalwart drops a DTEND equal to DTSTART and then ends such an
+ * event at 23:59:59 of its start day, so its utcEnd is wrong. Only server
+ * objects carry utcStart, which keeps partial update patches untouched. (#837)
+ */
+function withZeroDurationEnd<T extends Partial<CalendarEvent>>(event: T): T {
+  if (event.showWithoutTime || event.duration || !event.start || !event.utcStart) {
+    return event;
+  }
+  return { ...event, duration: 'PT0S', utcEnd: event.utcStart } as T;
+}
+
 export function normalizeCalendarEventLike<T extends Partial<CalendarEvent>>(event: T): T {
   // First normalize Stalwart's singular property names to RFC 8984 plural forms
   const normalized = normalizeStalwartPropertyNames(event);
 
   if (!isAllDayEventLike(normalized)) {
-    return normalized;
+    return withZeroDurationEnd(normalized);
   }
 
   return {
@@ -144,4 +172,20 @@ export function sanitizeOutgoingCalendarEventData<T extends Partial<CalendarEven
     duration: normalizeAllDayDurationValue(normalized.duration),
     timeZone: null,
   } as T;
+}
+/**
+ * The event's locations once the user typed `name` into its one location
+ * field. Only members with a value go out: Stalwart exports a location that
+ * has a description, locationTypes or links member, even a null one, as a
+ * VLOCATION without a LOCATION line, and Google Calendar and Outlook read only
+ * LOCATION, so guests saw no location (#1674). A location the event already
+ * had keeps its key and its other members.
+ */
+export function locationsWithName(
+  name: string,
+  previous?: CalendarEvent['locations'] | null,
+): NonNullable<CalendarEvent['locations']> {
+  const [key, before] = Object.entries(previous ?? {})[0] ?? ['loc1', undefined];
+  const kept = Object.fromEntries(Object.entries(before ?? {}).filter(([, value]) => value !== null && value !== undefined));
+  return { [key]: { ...kept, '@type': 'Location', name } as CalendarLocation };
 }

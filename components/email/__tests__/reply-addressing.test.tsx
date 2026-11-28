@@ -1,10 +1,12 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { EmailComposer } from '../email-composer';
 import { useSettingsStore } from '@/stores/settings-store';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAccountStore } from '@/stores/account-store';
+import { useIdentityStore } from '@/stores/identity-store';
+import { usePolicyStore } from '@/stores/policy-store';
 
 // ─── Heavy component mocks (mirrors recipient-paste.test.tsx) ─────────────────
 
@@ -78,7 +80,7 @@ vi.mock('@/stores/identity-store', () => {
     typeof sel === 'function' ? sel(state) : state;
   hook.getState = () => state;
   hook.setState = (p: Partial<typeof state>) => Object.assign(state, p);
-  return { useIdentityStore: hook };
+  return { useIdentityStore: hook, notifyIdentitySelected: () => {} };
 });
 
 vi.mock('@/stores/account-store', () => {
@@ -158,6 +160,15 @@ vi.mock('@/stores/toast-store', () => ({
 }));
 
 vi.mock('@/lib/plugin-hooks', () => ({
+  identityHooks: {
+    onSignatureRender: { size: 0, transform: async (value: unknown) => value },
+    onIdentitySelect: { size: 0, emit: async () => {} },
+    onSelectReplyIdentity: { size: 0 },
+  },
+  templateHooks: {
+    onTemplateRender: { size: 0, transform: async (value: unknown) => value },
+    onTemplateApply: { size: 0, emit: async () => {} },
+  },
   emailHooks: {
     onComposerOpen: { call: async () => [] },
     onRecipientChange: { call: async () => [] },
@@ -191,6 +202,15 @@ vi.mock('@/components/email/quoted-html', () => ({
   serializeEditorContent: () => '',
 }));
 vi.mock('@/lib/template-utils', () => ({ substitutePlaceholders: (s: string) => s }));
+
+const replyIdentityPlugin = vi.hoisted(() => ({
+  listening: false,
+  ask: (async () => null) as (input: unknown) => Promise<string | null>,
+}));
+vi.mock('@/lib/plugin-reply-identity', () => ({
+  hasReplyIdentityPlugins: () => replyIdentityPlugin.listening,
+  askReplyIdentity: (input: unknown) => replyIdentityPlugin.ask(input),
+}));
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
@@ -310,6 +330,83 @@ describe('composer reply addressing', () => {
     expect(identitySelect().value).toBe('id-me');
   });
 
+  // #1711: with the setting on, a new message from the account's own folders
+  // started as the login address. The callers pass the login when the folder
+  // is the account's own, and the primary identity is an alias here.
+  describe('new message with the setting on', () => {
+    const accountStore = useAccountStore as unknown as { setState: (p: Record<string, unknown>) => void };
+    const authStore = useAuthStore as unknown as { setState: (p: Record<string, unknown>) => void };
+
+    beforeEach(() => {
+      setAutoSelect(true);
+      authStore.setState({ activeAccountId: 'local-1' });
+      accountStore.setState({ accounts: [{ id: 'local-1', email: 'info@example.com', isConnected: true }] });
+    });
+
+    afterEach(() => {
+      setAutoSelect(false);
+      authStore.setState({ activeAccountId: null });
+      accountStore.setState({ accounts: [] });
+    });
+
+    it('keeps the primary identity when the folder is the account\'s own', () => {
+      render(<EmailComposer mode="compose" composeFromAccountEmail="INFO@example.com" />);
+      expect(identitySelect().value).toBe('id-me');
+    });
+
+    it('still starts from a shared mailbox\'s identity', () => {
+      accountStore.setState({ accounts: [{ id: 'local-1', email: 'login@example.com', isConnected: true }] });
+      render(<EmailComposer mode="compose" composeFromAccountEmail="info@example.com" />);
+      expect(identitySelect().value).toBe('id-info');
+    });
+  });
+
+  // #1673: an address marked "replies only" (a group address every member
+  // gets) is not offered for new mail, but still answers mail sent to it.
+  describe('a reply-only address', () => {
+    const authStore = useAuthStore as unknown as { setState: (p: Record<string, unknown>) => void };
+    const accountStore = useAccountStore as unknown as { setState: (p: Record<string, unknown>) => void };
+    const settings = useSettingsStore as unknown as { setState: (p: Record<string, unknown>) => void };
+    const fromOptions = () => Array.from(identitySelect().options).map((o) => o.value).filter((v) => v.startsWith('id-'));
+
+    beforeEach(() => {
+      authStore.setState({ activeAccountId: 'local-1' });
+      settings.setState({ replyOnlyIdentities: { 'local-1': ['id-info'] } });
+    });
+
+    afterEach(() => {
+      setAutoSelect(false);
+      authStore.setState({ activeAccountId: null });
+      accountStore.setState({ accounts: [] });
+      settings.setState({ replyOnlyIdentities: {} });
+    });
+
+    it('is left out of From for a new message', () => {
+      render(<EmailComposer mode="compose" />);
+      expect(fromOptions()).toEqual(['id-me']);
+    });
+
+    it('is not picked from the open mailbox for a new message', () => {
+      setAutoSelect(true);
+      accountStore.setState({ accounts: [{ id: 'local-1', email: 'login@example.com', isConnected: true }] });
+      render(<EmailComposer mode="compose" composeFromAccountEmail="info@example.com" />);
+      expect(identitySelect().value).toBe('id-me');
+      expect(fromOptions()).toEqual(['id-me']);
+    });
+
+    it('still answers mail sent to it, and is listed there', () => {
+      render(<EmailComposer mode="reply" replyTo={RECEIVED_SHARED} />);
+      expect(identitySelect().value).toBe('id-info');
+      expect(fromOptions()).toEqual(['id-me', 'id-info']);
+    });
+
+    it('is only left out for its own login', () => {
+      settings.setState({ replyOnlyIdentities: { 'local-2': ['id-info'] } });
+      render(<EmailComposer mode="compose" />);
+      expect(fromOptions()).toEqual(['id-me', 'id-info']);
+    });
+  });
+
   // The catch-all From REWRITE is a different behaviour and stays opt-in: it
   // puts an address the user has NOT configured into From, and on a multi-user
   // domain that address can be a colleague's.
@@ -334,6 +431,45 @@ describe('composer reply addressing', () => {
     }
   });
 
+  // #1353: a GitHub notification names the repo in To; the catch-all alias
+  // it went to is only in Delivered-To.
+  it('rewrites From to the catch-all address the message was delivered to', () => {
+    setAutoSelect(true);
+    try {
+      render(<EmailComposer mode="reply" replyTo={{
+        from: [{ email: 'notifications@github.com', name: 'GitHub' }],
+        to: [{ email: 'repo@noreply.github.com', name: 'owner/repo' }],
+        deliveredTo: ['github@example.com'],
+        subject: 'New issue',
+      }} />);
+      expect(screen.getByDisplayValue('github@example.com')).toBeTruthy();
+    } finally {
+      setAutoSelect(false);
+    }
+  });
+
+  // Stalwart's Delivered-To names the mailbox; the catch-all address in To
+  // is the one the sender wrote to and must keep winning.
+  it('keeps the catch-all address in To ahead of the delivery address', () => {
+    setAutoSelect(true);
+    try {
+      render(<EmailComposer mode="reply" replyTo={{ ...RECEIVED_CATCH_ALL, deliveredTo: ['me@example.com'] }} />);
+      expect(screen.getByDisplayValue('colleague@example.com')).toBeTruthy();
+    } finally {
+      setAutoSelect(false);
+    }
+  });
+
+  it('replies from an identity in Delivered-To while the setting is off', () => {
+    render(<EmailComposer mode="reply" replyTo={{
+      from: [{ email: 'bob@other.com', name: 'Bob' }],
+      to: [{ email: 'list@lists.other.com', name: 'List' }],
+      deliveredTo: ['info@example.com'],
+      subject: 'List mail',
+    }} />);
+    expect(identitySelect().value).toBe('id-info');
+  });
+
   // #1000: on a domain whose other addresses are distribution lists rather
   // than catch-all aliases, the setting can stay on but limited to configured
   // identities, so a reply to list@ gets no From override.
@@ -346,6 +482,24 @@ describe('composer reply addressing', () => {
       expect(identitySelect().value).toBe('id-me');
     } finally {
       settings.setState({ autoSelectReplyIdentity: false, replyIdentityMatch: 'domain' });
+    }
+  });
+
+  // The admin's custom From gate takes the rewrite away even when the user
+  // asked for domain matching.
+  it('does not rewrite From when the admin turned custom From off', () => {
+    const setCustomFrom = (on: boolean) => usePolicyStore.setState((state) => ({
+      policy: { ...state.policy, features: { ...state.policy.features, customFromEnabled: on } },
+    }));
+    setAutoSelect(true);
+    setCustomFrom(false);
+    try {
+      render(<EmailComposer mode="reply" replyTo={RECEIVED_CATCH_ALL} />);
+      expect(screen.queryByDisplayValue('colleague@example.com')).toBeNull();
+      expect(identitySelect().value).toBe('id-me');
+    } finally {
+      setAutoSelect(false);
+      setCustomFrom(true);
     }
   });
 
@@ -461,6 +615,77 @@ describe('composer reply addressing', () => {
       render(<EmailComposer mode="reply" replyTo={{ ...TO_ALIAS, to: [{ email: 'info@example.com' }], accountId: 'owner-jmap-id' }} />);
       expect(identitySelect().value).toBe('local-1::id-info');
     });
+
+    // Mail one connected account sent to another was received by the second:
+    // the reply goes back to the sender, from the address that received it.
+    it('answers mail another connected account sent here like received mail', () => {
+      render(
+        <EmailComposer
+          mode="reply"
+          replyTo={{
+            from: [{ email: 'login@elsewhere.net', name: 'Login' }],
+            to: [{ email: 'info@example.com', name: 'Info' }],
+            subject: 'Booking',
+            accountId: 'local-1',
+          }}
+        />,
+      );
+      expect(toChips()).toEqual(['Login (login@elsewhere.net)']);
+      expect(identitySelect().value).toBe('local-1::id-info');
+    });
+  });
+});
+
+// #803: identities load from the server after the app starts and aren't
+// persisted. A reply-all opened before they arrive used to keep our own
+// address in To, and nothing fixed it once they loaded.
+describe('reply-all before identities have loaded', () => {
+  const identityStore = useIdentityStore as unknown as {
+    getState: () => { identities: unknown[] };
+    setState: (p: Record<string, unknown>) => void;
+  };
+  const accountStore = useAccountStore as unknown as { setState: (p: Record<string, unknown>) => void };
+  const authStore = useAuthStore as unknown as { setState: (p: Record<string, unknown>) => void };
+  let loaded: unknown[];
+
+  beforeEach(() => {
+    loaded = identityStore.getState().identities;
+    identityStore.setState({ identities: [] });
+  });
+
+  afterEach(() => {
+    identityStore.setState({ identities: loaded });
+    accountStore.setState({ accounts: [] });
+    authStore.setState({ activeAccountId: null });
+  });
+
+  it('drops our own address using the account address', () => {
+    accountStore.setState({
+      accounts: [{ id: 'local-1', email: 'me@example.com', username: 'me@example.com', isConnected: true }],
+    });
+    authStore.setState({ activeAccountId: 'local-1' });
+    render(<EmailComposer mode="replyAll" replyTo={RECEIVED} />);
+    expect(toChips()).toEqual(['Bob (bob@other.com)', 'Carol (carol@other.com)']);
+  });
+
+  it('drops our own address once the identities arrive', () => {
+    const { rerender } = render(<EmailComposer mode="replyAll" replyTo={RECEIVED} />);
+    expect(toChips()).toContain('Me (me@example.com)');
+    identityStore.setState({ identities: loaded });
+    rerender(<EmailComposer mode="replyAll" replyTo={RECEIVED} />);
+    expect(toChips()).toEqual(['Bob (bob@other.com)', 'Carol (carol@other.com)']);
+    expect(ccChips()).toEqual(['Dave (dave@other.com)']);
+  });
+
+  it('leaves the recipients alone once the user has changed them', () => {
+    const { rerender } = render(<EmailComposer mode="replyAll" replyTo={RECEIVED} />);
+    const carol = Array.from(screen.getByTestId('composer-to').querySelectorAll('[draggable]'))
+      .find((el) => el.textContent?.includes('carol@other.com')) as HTMLElement;
+    fireEvent.click(carol.querySelector('button') as HTMLElement);
+    expect(toChips()).toEqual(['Bob (bob@other.com)', 'Me (me@example.com)']);
+    identityStore.setState({ identities: loaded });
+    rerender(<EmailComposer mode="replyAll" replyTo={RECEIVED} />);
+    expect(toChips()).toEqual(['Bob (bob@other.com)', 'Me (me@example.com)']);
   });
 });
 
@@ -492,5 +717,48 @@ describe('composer @-mention candidates', () => {
       />
     );
     expect(offered()).toEqual(['Max <max.mustermann@example.com>', 'Eva <eva.weber@example.com>']);
+  });
+});
+
+// #1694: a plugin picks the From of a reply after Bulwark made its own pick.
+describe('composer reply identity picked by a plugin', () => {
+  beforeEach(() => { setAutoSelect(false); replyIdentityPlugin.listening = true; });
+  afterEach(() => { replyIdentityPlugin.listening = false; replyIdentityPlugin.ask = async () => null; });
+
+  it("replies from the identity the plugin picked, told Bulwark's own pick", async () => {
+    const ask = vi.fn(async () => 'id-me');
+    replyIdentityPlugin.ask = ask;
+    render(<EmailComposer mode="reply" replyTo={{ ...RECEIVED_SHARED, deliveredTo: ['info@example.com'] }} />);
+    await waitFor(() => expect(identitySelect().value).toBe('id-me'));
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'reply',
+      identityId: 'id-info',
+      source: expect.objectContaining({ deliveredTo: ['info@example.com'] }),
+    }));
+  });
+
+  it('keeps the From the user picked by hand while the plugin was answering', async () => {
+    let answer: (id: string) => void = () => {};
+    replyIdentityPlugin.ask = () => new Promise((resolve) => { answer = resolve; });
+    render(<EmailComposer mode="reply" replyTo={RECEIVED} />);
+    fireEvent.change(identitySelect(), { target: { value: 'id-info' } });
+    await act(async () => { answer('id-me'); });
+    expect(identitySelect().value).toBe('id-info');
+  });
+
+  it('drops the catch-all From rewrite for the identity the plugin picked', async () => {
+    setAutoSelect(true);
+    replyIdentityPlugin.ask = async () => 'id-info';
+    render(<EmailComposer mode="reply" replyTo={RECEIVED_CATCH_ALL} />);
+    await waitFor(() => expect(identitySelect().value).toBe('id-info'));
+    expect(screen.queryByDisplayValue('colleague@example.com')).toBeNull();
+  });
+
+  it('does not ask for a new message', () => {
+    const ask = vi.fn(async () => 'id-info');
+    replyIdentityPlugin.ask = ask;
+    render(<EmailComposer mode="compose" />);
+    expect(ask).not.toHaveBeenCalled();
   });
 });

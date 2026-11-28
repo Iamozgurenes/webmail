@@ -1,7 +1,7 @@
-import { addDays, differenceInCalendarDays, parseISO, startOfDay, subMilliseconds } from "date-fns";
-import { parseDuration } from "@/components/calendar/event-card";
+import { addDays, differenceInCalendarDays, isSameDay, parseISO, startOfDay, subMilliseconds } from "date-fns";
+import { parseDuration } from "@/lib/calendar-event-normalization";
 import type { CalendarEvent } from "@/lib/jmap/types";
-import { toDisplayDate } from "@/lib/timezone";
+import { fromWallClock, isValidTimeZone, parseLocalDateTime, toDisplayDate } from "@/lib/timezone";
 
 export interface CalendarWeekSegment {
   event: CalendarEvent;
@@ -30,7 +30,7 @@ export interface TimedEventLayout {
  * with `fromDisplayDate` before turning grid positions into instants.
  */
 export function getEventStartDate(
-  event: Pick<CalendarEvent, 'start' | 'utcStart' | 'showWithoutTime'>,
+  event: Pick<CalendarEvent, 'start' | 'utcStart' | 'showWithoutTime'> & Partial<Pick<CalendarEvent, 'timeZone'>>,
 ): Date {
   // Prefer utcStart for timed events but fall back to start if utcStart is
   // missing or unparseable - a malformed utcStart used to surface as an
@@ -39,11 +39,23 @@ export function getEventStartDate(
     const utc = parseISO(event.utcStart);
     if (!isNaN(utc.getTime())) return toDisplayDate(utc);
   }
+  // CalendarEvent/parse (.ics import, invitations) returns no utcStart: read
+  // `start` as the wall clock in the event's own zone, not the user's (#1252).
+  if (!event.showWithoutTime && event.timeZone && isValidTimeZone(event.timeZone)) {
+    const wall = event.start ? parseLocalDateTime(event.start) : null;
+    if (wall) return toDisplayDate(fromWallClock(wall, event.timeZone));
+  }
   return parseISO(event.start);
 }
 
-export function packWeekSegments(rawSegments: CalendarWeekSegment[]): CalendarWeekSegment[] {
+/**
+ * Rows for a week's bars, first come first placed. `firstId`: an event that
+ * takes the top row before the others (a just-created one, so a full day
+ * can't hide it).
+ */
+export function packWeekSegments(rawSegments: CalendarWeekSegment[], firstId?: string | null): CalendarWeekSegment[] {
   rawSegments.sort((left, right) => {
+    if (firstId && (left.event.id === firstId) !== (right.event.id === firstId)) return left.event.id === firstId ? -1 : 1;
     if (left.startIndex !== right.startIndex) return left.startIndex - right.startIndex;
     if (left.span !== right.span) return right.span - left.span;
     if (left.event.showWithoutTime !== right.event.showWithoutTime) {
@@ -54,16 +66,27 @@ export function packWeekSegments(rawSegments: CalendarWeekSegment[]): CalendarWe
     return (left.event.title || "").localeCompare(right.event.title || "");
   });
 
+  // The others come in order of their first day, so a row is free for one
+  // when the row's last end lies before it. The pinned event is placed out
+  // of that order: check its days separately, so the days before it on its
+  // row stay usable (#1759).
   const rowEndIndices: number[] = [];
+  const pinned: { row: number; start: number; end: number }[] = [];
   return rawSegments.map((segment) => {
-    const segmentEndIndex = segment.startIndex + segment.span - 1;
-    let row = rowEndIndices.findIndex((endIndex) => endIndex < segment.startIndex);
+    const start = segment.startIndex;
+    const end = start + segment.span - 1;
+    const isPinned = !!firstId && segment.event.id === firstId;
+    let row = isPinned
+      ? -1
+      : rowEndIndices.findIndex((endIndex, index) => endIndex < start
+        && !pinned.some((span) => span.row === index && span.start <= end && span.end >= start));
     if (row === -1) {
       row = rowEndIndices.length;
-      rowEndIndices.push(segmentEndIndex);
+      rowEndIndices.push(isPinned ? -1 : end);
     } else {
-      rowEndIndices[row] = segmentEndIndex;
+      rowEndIndices[row] = end;
     }
+    if (isPinned) pinned.push({ row, start, end });
     return { ...segment, row };
   });
 }
@@ -96,6 +119,10 @@ export function getEventDayBounds(event: CalendarEvent): { startDay: Date; endDa
   };
 }
 
+function wallClockMinutes(date: Date): number {
+  return date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60 + date.getMilliseconds() / 60000;
+}
+
 export function getTimedEventBoundsForDay(
   event: CalendarEvent,
   day: Date,
@@ -111,10 +138,13 @@ export function getTimedEventBoundsForDay(
     return null;
   }
 
-  const clippedStart = eventStart > dayStart ? eventStart : dayStart;
-  const clippedEnd = eventEnd < nextDayStart ? eventEnd : nextDayStart;
-  const startMinutes = Math.max(0, Math.floor((clippedStart.getTime() - dayStart.getTime()) / 60000));
-  const endMinutes = Math.min(1440, Math.ceil((clippedEnd.getTime() - dayStart.getTime()) / 60000));
+  // Wall-clock minutes, not elapsed time since midnight: on a DST change day
+  // the day has 23 or 25 hours, and elapsed time would shift every event
+  // after the change by an hour.
+  const startMinutes = eventStart > dayStart ? Math.floor(wallClockMinutes(eventStart)) : 0;
+  const endMinutes = eventEnd < nextDayStart
+    ? Math.max(startMinutes, Math.ceil(wallClockMinutes(eventEnd)))
+    : 1440;
 
   return {
     startMinutes,
@@ -171,8 +201,8 @@ export function buildWeekSegmentsRaw(events: CalendarEvent[], weekDays: Date[]):
   return rawSegments;
 }
 
-export function buildWeekSegments(events: CalendarEvent[], weekDays: Date[]): CalendarWeekSegment[] {
-  return packWeekSegments(buildWeekSegmentsRaw(events, weekDays));
+export function buildWeekSegments(events: CalendarEvent[], weekDays: Date[], firstId?: string | null): CalendarWeekSegment[] {
+  return packWeekSegments(buildWeekSegmentsRaw(events, weekDays), firstId);
 }
 
 /**
@@ -216,14 +246,49 @@ export function buildTimedFullDayWeekSegments(events: CalendarEvent[], weekDays:
   return packWeekSegments(rawSegments);
 }
 
+/**
+ * The minutes the unsaved event being created covers on `day` in the week
+ * and day views, or null when it isn't a timed event starting that day. An
+ * end at or before the start is midnight.
+ */
+export function pendingTimedMinutes(
+  preview: { start: Date; end: Date; allDay?: boolean } | null | undefined,
+  day: Date,
+): { startMinutes: number; endMinutes: number } | null {
+  if (!preview || preview.allDay || !isSameDay(preview.start, day)) return null;
+  const startMinutes = preview.start.getHours() * 60 + preview.start.getMinutes();
+  let endMinutes = isSameDay(preview.end, day) ? preview.end.getHours() * 60 + preview.end.getMinutes() : 1440;
+  if (endMinutes <= startMinutes) endMinutes = 1440;
+  return { startMinutes, endMinutes: Math.max(startMinutes + 15, endMinutes) };
+}
+
+/** The id the unsaved event being created goes by in a day's layout. */
+export const PENDING_LAYOUT_ID = "__pending-event__";
+
+/**
+ * A day's timed events in columns: each group of overlapping events shares
+ * the day's width. `pending` is the new event being created (its minutes on
+ * that day); it takes a column like a saved one, with the id
+ * PENDING_LAYOUT_ID, so it doesn't cover the events it overlaps.
+ */
 export function layoutOverlappingEvents(
   events: CalendarEvent[],
   day: Date,
+  pending?: { startMinutes: number; endMinutes: number } | null,
 ): TimedEventLayout[] {
   const layoutInputs = events.flatMap((event) => {
     const bounds = getTimedEventBoundsForDay(event, day);
     return bounds ? [{ event, ...bounds }] : [];
   });
+  if (pending) {
+    layoutInputs.push({
+      event: { id: PENDING_LAYOUT_ID } as CalendarEvent,
+      startMinutes: pending.startMinutes,
+      endMinutes: Math.max(pending.startMinutes + 15, pending.endMinutes),
+      continuesBefore: false,
+      continuesAfter: false,
+    });
+  }
 
   const sorted = layoutInputs.sort((a, b) => {
     const diff = a.startMinutes - b.startMinutes;

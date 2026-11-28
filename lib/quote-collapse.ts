@@ -2,10 +2,16 @@
  * Quote collapsing for the email viewer (issue #480).
  *
  * When a reply carries the original message as a trailing quote, hide it by
- * default and inject a Gmail-style "•••" pill that toggles it. Runs against
+ * default and inject a Gmail-style "•••" pill that toggles it. An explicit
+ * quote container followed by other content starts expanded, with a manual
+ * toggle, so interleaved replies stay visible on open. Runs against
  * the live iframe DOM from the parent frame AFTER sanitization, so the
- * injected button and its click listener are not subject to the sanitizer or
- * the iframe's script-blocking CSP (parent-attached DOM listeners still fire).
+ * injected toggle is not subject to the sanitizer.
+ *
+ * The toggle works without any script: a checkbox inside a <label> holds the
+ * state and an injected stylesheet hides the quote while it is unchecked.
+ * WebKit does not run parent-attached listeners on nodes of a frame that is
+ * sandboxed without allow-scripts, so a click handler never fired in Safari.
  *
  * Two kinds of markers:
  *  - container: an element that wraps the entire quoted original. Hiding the
@@ -36,16 +42,39 @@ const SEPARATOR_SELECTORS = [
   // quoted message body follows as siblings.
   '#divRplyFwdMsg',
   '#appendonsend',
+  // Outlook for Windows: the same header block without the id, marked only by
+  // its top rule (#1476). Older versions draw it in #B5C4DF.
+  'div[style*="border-top:solid #E1E1E1" i]',
+  'div[style*="border-top: solid #E1E1E1" i]',
+  'div[style*="border-top:solid #B5C4DF" i]',
+  'div[style*="border-top: solid #B5C4DF" i]',
+  // Outlook for iOS and Android.
+  '#mail-editor-reference-message-container',
   // Thunderbird attribution line ("On …, X wrote:"); the blockquote follows.
   'div.moz-cite-prefix',
 ];
 
 const ALL_SELECTORS = [...CONTAINER_SELECTORS, ...SEPARATOR_SELECTORS].join(',');
 
-/** Marks the injected toggle button (also the idempotence guard). */
+/** Marks the injected toggle label (also the idempotence guard). */
 export const QUOTE_TOGGLE_ATTR = 'data-quote-toggle';
-/** Marks elements hidden by the collapse; value stores the original inline display. */
+/** Marks the elements the toggle folds; hidden while its checkbox is unchecked. */
 export const QUOTE_COLLAPSED_ATTR = 'data-quote-collapsed';
+/** Marks the toggle's two labels; value is the state it names ("show" or "hide"). */
+export const QUOTE_LABEL_ATTR = 'data-quote-label';
+
+/**
+ * Hides the folded elements while the toggle's checkbox is unchecked, and
+ * shows the label that matches its state. !important beats the mail's own inline display, which stays untouched and
+ * comes back as it was on expand. Without :has() support the quote just stays
+ * visible.
+ */
+const QUOTE_COLLAPSE_CSS =
+  `html:has([${QUOTE_TOGGLE_ATTR}] > input:not(:checked)) [${QUOTE_COLLAPSED_ATTR}]{display:none !important}` +
+  `[${QUOTE_TOGGLE_ATTR}]>input:checked~[${QUOTE_LABEL_ATTR}="show"],` +
+  `[${QUOTE_TOGGLE_ATTR}]>input:not(:checked)~[${QUOTE_LABEL_ATTR}="hide"]{display:none !important}` +
+  `[${QUOTE_TOGGLE_ATTR}]:hover{background:#d4d8dd !important}` +
+  `[${QUOTE_TOGGLE_ATTR}]:has(> input:focus-visible){outline:2px solid #1a73e8;outline-offset:2px}`;
 
 export interface QuoteCollapseLabels {
   /** Accessible label/tooltip while collapsed, e.g. "Show quoted text". */
@@ -67,6 +96,8 @@ function hasVisibleContent(body: HTMLElement, marker: Element, side: 'before' | 
     if (rel & Node.DOCUMENT_POSITION_CONTAINED_BY) continue;
     if (!(rel & positionBit)) continue;
     if (node.nodeType === Node.TEXT_NODE) {
+      // The reader appends its own stylesheet to body; CSS is not mail text.
+      if (node.parentElement?.tagName === 'STYLE') continue;
       if ((node.nodeValue || '').trim() !== '') return true;
     } else if ((node as Element).tagName === 'IMG') {
       // An image counts as content (image-only replies exist), but not the
@@ -79,6 +110,30 @@ function hasVisibleContent(body: HTMLElement, marker: Element, side: 'before' | 
 }
 
 /**
+ * True when every visible piece of content after `marker` sits inside a quote
+ * container. iPhone Mail puts its attribution line in a cite blockquote of its
+ * own and the original in a second one, so the first quote is followed by
+ * more quote, not by a reply below it (#1476).
+ */
+function onlyQuotesAfter(body: HTMLElement, marker: Element): boolean {
+  const containers = CONTAINER_SELECTORS.join(',');
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const rel = marker.compareDocumentPosition(node);
+    if (rel & Node.DOCUMENT_POSITION_CONTAINED_BY) continue;
+    if (!(rel & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+    if (node.nodeType === Node.TEXT_NODE && node.parentElement?.tagName === 'STYLE') continue;
+    const visible = node.nodeType === Node.TEXT_NODE
+      ? (node.nodeValue || '').trim() !== ''
+      : (node as Element).tagName === 'IMG' && !(node as Element).hasAttribute('data-blocked-src');
+    if (!visible) continue;
+    const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node as Element;
+    if (!el?.closest(containers)) return false;
+  }
+  return true;
+}
+
+/**
  * Fallback for replies whose quote is a bare <blockquote> (no type/class -
  * e.g. Bulwark's own reply to a plain-text original, and various mobile
  * clients): an outermost blockquote directly preceded by an attribution line.
@@ -86,31 +141,22 @@ function hasVisibleContent(body: HTMLElement, marker: Element, side: 'before' | 
  * ending with a colon ("On …, X wrote:", "Am … schrieb X:", "… a écrit :").
  */
 function findAttributedBlockquote(body: HTMLElement): Element | null {
-  for (const bq of Array.from(body.querySelectorAll('blockquote'))) {
-    if (bq.parentElement?.closest('blockquote')) continue; // outermost only
-    if (precedingTextEndsWithColon(body, bq)) return bq;
-  }
-  return null;
-}
-
-/** True when the last non-blank text node before `el` ends with a colon. */
-function precedingTextEndsWithColon(body: HTMLElement, el: Element): boolean {
-  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  // One walk in document order, remembering the last non-blank text: a
+  // blockquote is reached before its own text, so that is the text preceding
+  // it. Walking from the start again per blockquote cost quadratic time.
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   let last: string | null = null;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const rel = el.compareDocumentPosition(node);
-    if (rel & Node.DOCUMENT_POSITION_CONTAINED_BY) continue;
-    if (!(rel & Node.DOCUMENT_POSITION_PRECEDING)) break; // reached/passed el
-    const text = (node.nodeValue || '').trim();
-    if (text !== '') last = text;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.nodeValue || '').trim();
+      if (text !== '') last = text;
+      continue;
+    }
+    const el = node as Element;
+    if (el.tagName !== 'BLOCKQUOTE' || el.parentElement?.closest('blockquote')) continue; // outermost only
+    if (last !== null && last.endsWith(':')) return el;
   }
-  return last !== null && last.endsWith(':');
-}
-
-/** Hide an element, remembering its original inline display for restore. */
-function hideElement(el: HTMLElement): void {
-  el.setAttribute(QUOTE_COLLAPSED_ATTR, el.style.display || '');
-  el.style.display = 'none';
+  return null;
 }
 
 /**
@@ -131,67 +177,90 @@ function collectSeparatorRange(body: HTMLElement, marker: Element): HTMLElement[
 }
 
 /**
- * Detect a trailing quoted original in `doc` and collapse it behind a "•••"
- * toggle button. No-op (returns false) when no marker is found, when the
- * quote IS the whole message (nothing visible before it - collapsing would
- * render the mail as a lone button), or - for container markers - when
- * visible content follows the quote (interleaved/bottom-posted reply, where
- * hiding "the rest" would swallow real content).
+ * Detect a quoted original in `doc` and add a "•••" toggle button. Trailing
+ * quotes collapse by default; explicit containers followed by other content
+ * start expanded and only fold on the user's click. No-op when no marker is
+ * found, when the quote IS the whole message, or when a bare-blockquote
+ * fallback has content after it and its boundary is less certain.
  *
- * Idempotent per document. Returns true when a quote was collapsed.
+ * `onToggle` runs after each user toggle so the reader can resize its frame,
+ * even when the document's scroll height is still pinned to the old viewport.
+ * It does not run in Safari (see above), so the reader must not rely on it.
+ * Idempotent per document. Returns true when a quote toggle was initialized.
  */
-export function setupQuoteCollapse(doc: Document, labels: QuoteCollapseLabels): boolean {
+export function setupQuoteCollapse(doc: Document, labels: QuoteCollapseLabels, onToggle?: () => void): boolean {
   const body = doc.body;
   if (!body || body.querySelector(`[${QUOTE_TOGGLE_ATTR}]`)) return false;
 
   const marker = body.querySelector(ALL_SELECTORS) ?? findAttributedBlockquote(body);
   if (!marker) return false;
 
-  const isSeparator = SEPARATOR_SELECTORS.some((sel) => marker.matches(sel));
+  let isSeparator = SEPARATOR_SELECTORS.some((sel) => marker.matches(sel));
+  let initiallyExpanded = false;
 
   // Never collapse the entire message down to just the toggle.
   if (!hasVisibleContent(body, marker, 'before')) return false;
-  // Interleaved reply: real content after the quote container - leave as is.
-  if (!isSeparator && hasVisibleContent(body, marker, 'after')) return false;
+  if (!isSeparator && hasVisibleContent(body, marker, 'after')) {
+    if (onlyQuotesAfter(body, marker)) {
+      // More quote follows: fold the whole run from here to the end.
+      isSeparator = true;
+    } else if (CONTAINER_SELECTORS.some((sel) => marker.matches(sel))) {
+      // A reply or signature follows an explicit container. Keep everything
+      // visible on open, but let the user fold just that container.
+      initiallyExpanded = true;
+    } else {
+      return false;
+    }
+  }
 
   const hidden = isSeparator
     ? collectSeparatorRange(body, marker)
     : [marker as HTMLElement];
 
-  const button = doc.createElement('button');
-  button.type = 'button';
-  button.setAttribute(QUOTE_TOGGLE_ATTR, '');
-  button.setAttribute('aria-expanded', 'false');
-  button.setAttribute('aria-label', labels.show);
-  button.title = labels.show;
-  button.textContent = '•••';
+  const toggle = doc.createElement('label');
+  toggle.setAttribute(QUOTE_TOGGLE_ATTR, '');
+  const checkbox = doc.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = initiallyExpanded;
+  // Visually hidden but still focusable, so the pill works from the keyboard.
+  checkbox.style.cssText =
+    'position:absolute;width:1px;height:1px;margin:0;padding:0;opacity:0;pointer-events:none;';
+  // Both labels are in the markup and the stylesheet shows the one matching
+  // the checkbox, so the tooltip and the checkbox's accessible name follow the
+  // state without a listener.
+  const stateLabel = (state: 'show' | 'hide') => {
+    const span = doc.createElement('span');
+    span.setAttribute(QUOTE_LABEL_ATTR, state);
+    span.title = labels[state];
+    span.style.cssText = 'display:inline-block;padding:3px 12px;';
+    const dots = doc.createElement('span');
+    dots.setAttribute('aria-hidden', 'true');
+    dots.textContent = '•••';
+    const text = doc.createElement('span');
+    text.textContent = labels[state];
+    text.style.cssText =
+      'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;';
+    span.append(dots, text);
+    return span;
+  };
+  toggle.append(checkbox, stateLabel('show'), stateLabel('hide'));
   // Inline styles only: the iframe has no app CSS, and style-src allows
   // inline. Neutral grays read fine after the dark-mode invert filter too.
-  button.style.cssText =
-    'display:inline-block;margin:12px 0 4px;padding:3px 12px;border:none;' +
+  toggle.style.cssText =
+    'position:relative;display:inline-block;margin:12px 0 4px;padding:0;border:none;' +
     'border-radius:999px;background:#e3e6ea;color:#3c4043;font-size:11px;' +
-    'line-height:1;letter-spacing:2px;cursor:pointer;font-family:inherit;';
-  button.addEventListener('mouseenter', () => { button.style.background = '#d4d8dd'; });
-  button.addEventListener('mouseleave', () => { button.style.background = '#e3e6ea'; });
+    'line-height:1;letter-spacing:2px;cursor:pointer;font-family:inherit;user-select:none;';
 
-  marker.parentNode?.insertBefore(button, marker);
-  hidden.forEach(hideElement);
+  const style = doc.createElement('style');
+  style.textContent = QUOTE_COLLAPSE_CSS;
+  (doc.head ?? body).appendChild(style);
 
-  button.addEventListener('click', () => {
-    const expanded = button.getAttribute('aria-expanded') === 'true';
-    hidden.forEach((el) => {
-      if (expanded) {
-        hideElement(el);
-      } else {
-        el.style.display = el.getAttribute(QUOTE_COLLAPSED_ATTR) || '';
-        el.removeAttribute(QUOTE_COLLAPSED_ATTR);
-      }
-    });
-    button.setAttribute('aria-expanded', String(!expanded));
-    const label = expanded ? labels.show : labels.hide;
-    button.setAttribute('aria-label', label);
-    button.title = label;
-  });
+  marker.parentNode?.insertBefore(toggle, marker);
+  hidden.forEach((el) => el.setAttribute(QUOTE_COLLAPSED_ATTR, ''));
+
+  // Only where the frame runs parent listeners (not in Safari): lets the
+  // reader resize right away. The fold and the labels never depend on this.
+  checkbox.addEventListener('change', () => onToggle?.());
 
   return true;
 }

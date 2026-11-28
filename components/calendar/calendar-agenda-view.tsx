@@ -3,16 +3,38 @@
 import { useMemo, useRef, useCallback } from "react";
 import { useTranslations } from "next-intl";
 import { useDisplayDateFormatter } from "@/hooks/use-display-date-formatter";
-import { format, isTomorrow, startOfDay } from "date-fns";
-import { MapPin, Users } from "@/components/icons";
+import { addDays, format, startOfDay } from "date-fns";
+import { CalendarDays, MapPin, Users } from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { cn } from "@/lib/utils";
 import { getEventColor } from "./event-card";
 import { getEventDayBounds, getEventEndDate, getEventStartDate, getPrimaryCalendarId } from "@/lib/calendar-utils";
-import { displayNow, isDisplayToday } from "@/lib/timezone";
+import { displayNow, isDisplayToday, isDisplayTomorrow } from "@/lib/timezone";
 import { getParticipantCount, isDeclinedByUser } from "@/lib/calendar-participants";
 import { useScrollWindow } from "@/hooks/use-scroll-window";
 import type { ScrollWindowViewProps } from "@/lib/calendar-scroll-window";
 import type { CalendarEvent, Calendar } from "@/lib/jmap/types";
+import { useCvdColor } from "@/hooks/use-cvd-color";
+import { useReplyEmailsFor } from "@/hooks/use-reply-emails";
+import { gridReplyState } from "@/lib/calendar-reply-state";
+import { readableTextOn } from "@/lib/color-transform";
+import { useCollectionNames } from "@/hooks/use-collection-names";
+
+/**
+ * Where an agenda row's card opens. The row spans the whole list, so beside
+ * it the card found no room on the right and opened over the date column on
+ * the left, far from the event (#1715). A pointer opens it where it is, as
+ * the other views open it beside the event clicked; a key press just below
+ * the row's start.
+ */
+function agendaAnchor(e: React.MouseEvent<HTMLElement>, fromKeyboard = false): DOMRect {
+  const row = e.currentTarget.getBoundingClientRect();
+  const rtl = fromKeyboard && getComputedStyle(e.currentTarget).direction === "rtl";
+  const x = fromKeyboard ? (rtl ? row.right : row.left) : e.clientX;
+  const y = fromKeyboard ? row.bottom : e.clientY;
+  return { x, y, left: x, top: y, right: x, bottom: y, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+}
 
 interface CalendarAgendaViewProps extends ScrollWindowViewProps {
   events: CalendarEvent[];
@@ -21,15 +43,37 @@ interface CalendarAgendaViewProps extends ScrollWindowViewProps {
   onHoverEvent?: (event: CalendarEvent, anchorRect: DOMRect) => void;
   onHoverLeave?: () => void;
   onContextMenuEvent?: (e: React.MouseEvent, event: CalendarEvent) => void;
+  /** The "Reply" button of an unanswered invitation (pim-9). */
+  onReplyEvent?: (anchor: HTMLElement, event: CalendarEvent) => void;
   timeFormat?: "12h" | "24h";
   /** The user's calendar addresses, to mark events they declined (#1110). */
   currentUserEmails?: string[];
+  /** Offered on an empty agenda: make the first event. */
+  onCreateEvent?: () => void;
 }
 
 interface DayGroup {
   date: Date;
   dateKey: string;
   events: CalendarEvent[];
+}
+
+/**
+ * How a timed event reads on one day of the list (pim-p3-16): its range on
+ * the day it starts, "until 07:30" on the day an overnight one ends, "All
+ * day" on a day it covers whole. `sortAt` places it in that day's list: an
+ * event going on from the day before sorts by its end there, not by a start
+ * the day before.
+ */
+export function agendaDayPart(event: CalendarEvent, day: Date): { kind: "all-day" | "range" | "until"; sortAt: number } {
+  const dayStart = startOfDay(day);
+  if (event.showWithoutTime) return { kind: "all-day", sortAt: dayStart.getTime() - 1 };
+  const start = getEventStartDate(event);
+  const end = getEventEndDate(event);
+  if (start >= dayStart) return { kind: "range", sortAt: start.getTime() };
+  const nextDay = addDays(dayStart, 1);
+  if (end >= nextDay) return { kind: "all-day", sortAt: dayStart.getTime() - 1 };
+  return { kind: "until", sortAt: end.getTime() };
 }
 
 export function CalendarAgendaView({
@@ -46,10 +90,19 @@ export function CalendarAgendaView({
   onHoverEvent,
   onHoverLeave,
   onContextMenuEvent,
+  onReplyEvent,
   timeFormat = "24h",
   currentUserEmails,
+  onCreateEvent,
 }: CalendarAgendaViewProps) {
   const t = useTranslations("calendar");
+  const tEvent = useTranslations("ux_pim_event");
+  const tGrid = useTranslations("ux_pim_grid");
+  const tCal = useTranslations("ux_p3_pim_cal");
+  const shownName = useCollectionNames();
+  const paint = useCvdColor();
+  // An event of another signed-in login is read with that login's addresses.
+  const replyEmailsFor = useReplyEmailsFor(currentUserEmails ?? []);
   // Grid days / event dates are display dates (local fields = wall-clock in
   // the user's zone); the app-wide formatter would shift them again (#755).
   const intlFormatter = useDisplayDateFormatter();
@@ -63,6 +116,7 @@ export function CalendarAgendaView({
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const bottomSentinelRef = useRef<HTMLDivElement>(null);
 
+  const hasEvents = events.length > 0;
   const grouped = useMemo(() => {
     const sorted = [...events].sort((a, b) =>
       getEventStartDate(a).getTime() - getEventStartDate(b).getTime()
@@ -101,6 +155,9 @@ export function CalendarAgendaView({
     }
 
     groups.sort((a, b) => a.date.getTime() - b.date.getTime());
+    for (const group of groups) {
+      group.events.sort((a, b) => agendaDayPart(a, group.date).sortAt - agendaDayPart(b, group.date).sortAt);
+    }
     return groups;
   }, [events, rangeStart, rangeEnd]);
 
@@ -140,7 +197,7 @@ export function CalendarAgendaView({
 
   const formatDateHeader = (date: Date): string => {
     if (isDisplayToday(date)) return t("events.today_header");
-    if (isTomorrow(date)) return t("events.tomorrow_header");
+    if (isDisplayTomorrow(date)) return t("events.tomorrow_header");
     return intlFormatter.dateTime(date, { weekday: "long", month: "long", day: "numeric" });
   };
 
@@ -158,7 +215,7 @@ export function CalendarAgendaView({
 
   return (
     <div
-      className="flex-1 overflow-y-auto [overflow-anchor:none]"
+      className="flex-1 overflow-y-auto [overflow-anchor:none] max-md:pb-14"
       ref={scrollContainerRef}
       onWheel={handleWheel}
     >
@@ -177,106 +234,166 @@ export function CalendarAgendaView({
         )}
       </div>
 
-      {grouped.length === 0 && !isLoading && (
-        <div className="px-4 py-6 text-center text-sm text-muted-foreground">
-          {t("events.no_events")}
-        </div>
+      {/* Nothing in the loaded window: one empty state with the way out,
+          not a lone "Today" row. */}
+      {!hasEvents && !isLoading && (
+        <EmptyState
+          compact
+          icon={CalendarDays}
+          title={t("events.no_events")}
+          actions={onCreateEvent ? <Button size="sm" onClick={onCreateEvent}>{t("events.new_event")}</Button> : undefined}
+        />
       )}
 
-      {grouped.map((group, index) => (
-        <div key={group.dateKey} ref={index === focusIndex ? focusRowRef : undefined} data-agenda-day={group.dateKey}>
-          <div className="sticky top-0 bg-muted/80 backdrop-blur-sm px-4 py-2 border-b border-border">
+      {hasEvents && grouped.map((group, index) => {
+        const today = isDisplayToday(group.date);
+        const relativeLabel = today
+          ? t("events.today_header")
+          : isDisplayTomorrow(group.date) ? t("events.tomorrow_header") : null;
+        return (
+        <div
+          key={group.dateKey}
+          ref={index === focusIndex ? focusRowRef : undefined}
+          data-agenda-day={group.dateKey}
+          className="flex items-start gap-2 px-2 sm:px-4 py-1.5 border-b border-border"
+          aria-label={formatDateHeader(group.date)}
+          role="group"
+        >
+          {/* The date sits on the left of its events, as in a schedule. */}
+          <div className="sticky top-0 flex items-center gap-2 w-24 sm:w-32 flex-shrink-0 py-1.5">
             <span className={cn(
-              "text-sm font-medium",
-              isDisplayToday(group.date) && "text-primary"
+              "inline-flex items-center justify-center w-9 h-9 rounded-full text-xl flex-shrink-0",
+              today ? "bg-primary text-primary-foreground font-semibold" : "text-foreground",
             )}>
-              {formatDateHeader(group.date)}
+              {intlFormatter.dateTime(group.date, { day: "numeric" })}
             </span>
-            <span className="text-xs text-muted-foreground ms-2">
-              {intlFormatter.dateTime(group.date, { month: "short", day: "numeric", year: "numeric" })}
+            <span className="min-w-0 leading-tight">
+              <span className={cn(
+                "block text-[0.6875rem] font-medium break-words first-letter:uppercase",
+                today ? "text-primary" : "text-muted-foreground",
+              )}>
+                {intlFormatter.dateTime(group.date, { month: "short", weekday: "short" })}
+              </span>
+              {relativeLabel && (
+                <span className={cn("block text-[0.6875rem] truncate", today ? "text-primary" : "text-muted-foreground")}>
+                  {relativeLabel}
+                </span>
+              )}
             </span>
           </div>
 
           {group.events.length === 0 ? (
-            <div className="px-4 py-6 text-center text-sm text-muted-foreground">
+            <div className="flex-1 py-3.5 text-sm text-muted-foreground">
               {t("events.no_events")}
             </div>
           ) : (
-          <div className="divide-y divide-border">
+          <div className="flex-1 min-w-0 py-0.5">
             {group.events.map((ev) => {
               const calId = getPrimaryCalendarId(ev);
               const calendar = calId ? calendarMap.get(calId) : undefined;
-              const color = getEventColor(ev, calendar);
+              const color = paint(getEventColor(ev, calendar));
               const start = getEventStartDate(ev);
               const end = getEventEndDate(ev);
               // iTIP CANCEL marks the attendee's copy with status "cancelled"
               // instead of deleting it (#572); a declined invitation stays
               // listed too (#1110).
-              const isInactive = ev.status === "cancelled" || isDeclinedByUser(ev, currentUserEmails);
+              const userEmails = replyEmailsFor(ev, calendar);
+              const isInactive = ev.status === "cancelled" || isDeclinedByUser(ev, userEmails);
+              // Not answered yet: a hollow dot and "Reply"; maybe: a dashed ring (pim-9).
+              const replyState = isInactive ? null : gridReplyState(ev, userEmails);
               const locationName = ev.locations
                 ? Object.values(ev.locations)[0]?.name
                 : null;
+              const meta = [locationName, calendar ? shownName.calendar(calendar) : null].filter(Boolean).join(" · ");
 
-              return (
+              const row = (
                 <button
                   key={ev.id}
-                  onClick={(e) => onSelectEvent(ev, e.currentTarget.getBoundingClientRect())}
-                  onMouseEnter={(e) => onHoverEvent?.(ev, e.currentTarget.getBoundingClientRect())}
+                  data-reply-state={replyState ?? undefined}
+                  onClick={(e) => onSelectEvent(ev, agendaAnchor(e, e.detail === 0))}
+                  onMouseEnter={(e) => onHoverEvent?.(ev, agendaAnchor(e))}
                   onMouseLeave={() => onHoverLeave?.()}
                   onContextMenu={onContextMenuEvent ? (e) => onContextMenuEvent(e, ev) : undefined}
-                  className="w-full flex items-start px-4 hover:bg-muted/50 transition-colors text-start"
-                  style={{ gap: 'var(--density-item-gap)', paddingBlock: 'var(--density-item-py)' }}
+                  className={cn(
+                    "w-full flex flex-wrap min-[30rem]:flex-nowrap items-start gap-x-3 gap-y-0.5 px-2 rounded-md hover:bg-muted/60 transition-colors text-start",
+                    replyState === "needs-action" && onReplyEvent && "pe-24",
+                  )}
+                  style={{ paddingBlock: 'var(--density-item-py)' }}
                 >
-                  <div className="flex flex-col items-center pt-0.5 min-w-[60px]">
-                    {ev.showWithoutTime ? (
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t("events.all_day")}
-                      </span>
-                    ) : (
-                      <>
-                        <span className="text-sm font-medium">{formatTime(start)}</span>
-                        <span className="text-xs text-muted-foreground">{formatTime(end)}</span>
-                      </>
-                    )}
-                  </div>
+                  {/* On a phone the time takes a line of its own: beside the date column it left the title two words. */}
+                  <span className="basis-full min-[30rem]:basis-auto min-[30rem]:w-28 sm:w-32 flex-shrink-0 text-sm text-muted-foreground tabular-nums">
+                    {(() => {
+                      const part = agendaDayPart(ev, group.date).kind;
+                      if (part === "all-day") return t("events.all_day");
+                      if (part === "until") return tCal("agenda_until", { time: formatTime(end) });
+                      return <bdi dir="ltr">{`${formatTime(start)} – ${formatTime(end)}`}</bdi>;
+                    })()}
+                  </span>
 
                   {/* Calendar colour as a dot on the title line; hollow when
                       declined or cancelled (repos/branding/APP.md). */}
                   <span
                     className="w-[9px] h-[9px] mt-[5.5px] rounded-full flex-shrink-0"
-                    style={isInactive ? { boxShadow: `inset 0 0 0 1.5px ${color}` } : { backgroundColor: color }}
+                    style={replyState === "tentative"
+                      ? { border: `1.5px dashed ${color}` }
+                      : isInactive || replyState
+                        ? { boxShadow: `inset 0 0 0 1.5px ${color}` }
+                        : { backgroundColor: color }}
+                    data-agenda-dot={replyState ?? (isInactive ? "inactive" : "filled")}
                     aria-hidden="true"
                   />
 
                   <div className="flex-1 min-w-0">
-                    <div className={cn("text-sm font-medium truncate", isInactive && "line-through text-muted-foreground")}>
-                      {ev.title || t("events.no_title")}
+                    {/* Sized to the title, which keeps its own direction: it sits at
+                        the start of the row and is cut at its own end. */}
+                    <div className="flex min-w-0">
+                      <span dir="auto" className={cn("text-sm font-medium truncate", isInactive && "line-through text-muted-foreground")} title={ev.title || t("events.no_title")}>
+                        {ev.title || t("events.no_title")}
+                      </span>
+                      {replyState && (
+                        <span className="ms-2 flex-shrink-0 text-xs text-muted-foreground">
+                          {tEvent(replyState === "tentative" ? "status_tentative" : "status_needs_action")}
+                        </span>
+                      )}
                     </div>
-                    {locationName && (
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
-                        <MapPin className="w-3 h-3 flex-shrink-0" />
-                        <span className="truncate">{locationName}</span>
-                      </div>
-                    )}
-                    {getParticipantCount(ev) > 0 && (
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground mt-0.5">
-                        <Users className="w-3 h-3 flex-shrink-0" />
-                        <span>{getParticipantCount(ev)}</span>
-                      </div>
-                    )}
-                    {calendar && (
-                      <div className="text-xs text-muted-foreground mt-0.5">
-                        {calendar.name}
+                    {(meta || getParticipantCount(ev) > 0) && (
+                      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5 min-w-0">
+                        {locationName && <MapPin className="w-3 h-3 flex-shrink-0" />}
+                        {meta && <span dir="auto" className="truncate" title={meta}>{meta}</span>}
+                        {getParticipantCount(ev) > 0 && (
+                          <span className="flex items-center gap-1 flex-shrink-0">
+                            <Users className="w-3 h-3" />
+                            {getParticipantCount(ev)}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
                 </button>
               );
+              if (replyState !== "needs-action" || !onReplyEvent) return row;
+              // The answers, next to the row rather than inside its button.
+              return (
+                <div key={ev.id} className="relative">
+                  {row}
+                  <button
+                    type="button"
+                    data-reply-marker
+                    title={tGrid("reply_to_invitation")}
+                    onClick={(e) => { e.stopPropagation(); onReplyEvent(e.currentTarget, ev); }}
+                    className="absolute end-2 top-1 h-6 max-w-20 truncate rounded-xs px-2 text-xs font-semibold hover:opacity-90"
+                    style={{ backgroundColor: color, color: readableTextOn(color) }}
+                  >
+                    {tGrid("reply")}
+                  </button>
+                </div>
+              );
             })}
           </div>
           )}
         </div>
-      ))}
+        );
+      })}
 
       <div
         ref={bottomSentinelRef}

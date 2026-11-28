@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   extractPlaceholders,
   substitutePlaceholders,
@@ -6,12 +6,15 @@ import {
   validateTemplateName,
   getAutoFilledPlaceholders,
   getPlaceholdersFromTemplate,
+  getPlaceholderDefaults,
   isBuiltInPlaceholder,
   filterTemplates,
   exportTemplates,
   importTemplates,
+  parseSyncedTemplates,
   spliceTemplateAboveSignature,
   composeBodyHasUserContent,
+  embedTemplateImages,
 } from '../template-utils';
 import type { EmailTemplate } from '../template-types';
 
@@ -59,6 +62,9 @@ describe('extractPlaceholders', () => {
   it('handles underscored names', () => {
     expect(extractPlaceholders('{{first_name}} {{last_name}}')).toEqual(['first_name', 'last_name']);
   });
+  it('extracts the name of a placeholder with a default', () => {
+    expect(extractPlaceholders('From {{time:15:00}} for {{guests:2}}, {{time}}')).toEqual(['time', 'guests']);
+  });
 });
 
 describe('substitutePlaceholders', () => {
@@ -78,9 +84,18 @@ describe('substitutePlaceholders', () => {
     expect(substitutePlaceholders('{{known}} {{unknown}}', { known: 'yes' })).toBe('yes {{unknown}}');
   });
 
-  it('sanitizes XSS in values', () => {
-    const result = substitutePlaceholders('{{name}}', { name: '<script>alert(1)</script>' });
-    expect(result).not.toContain('<script>');
+  it('escapes values going into an HTML template', () => {
+    const result = substitutePlaceholders('<p>{{name}}</p>', { name: '<script>alert(1)</script>' }, { html: true });
+    expect(result).toBe('<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>');
+  });
+
+  // Values are text: an address in angle brackets or an ampersand is kept.
+  it('keeps values as typed in a plain template', () => {
+    expect(substitutePlaceholders('To {{name}}', { name: 'Smith & Co <j@x.com>' })).toBe('To Smith & Co <j@x.com>');
+  });
+
+  it('keeps the address in an HTML template visible', () => {
+    expect(substitutePlaceholders('<p>{{name}}</p>', { name: 'Smith <j@x.com>' }, { html: true })).toBe('<p>Smith &lt;j@x.com&gt;</p>');
   });
 
   it('handles empty values', () => {
@@ -89,6 +104,13 @@ describe('substitutePlaceholders', () => {
 
   it('handles no placeholders in text', () => {
     expect(substitutePlaceholders('No placeholders', { name: 'test' })).toBe('No placeholders');
+  });
+  it('replaces a placeholder with a default by the value', () => {
+    expect(substitutePlaceholders('At {{time:15:00}}, again {{time}}', { time: '17:00' })).toBe('At 17:00, again 17:00');
+  });
+
+  it('leaves a placeholder with a default as it is without a value', () => {
+    expect(substitutePlaceholders('At {{time:15:00}}', {})).toBe('At {{time:15:00}}');
   });
 });
 
@@ -99,6 +121,10 @@ describe('hasUnresolvedPlaceholders', () => {
 
   it('returns false when no placeholders', () => {
     expect(hasUnresolvedPlaceholders('Hello world')).toBe(false);
+  });
+
+  it('returns true for a placeholder with a default', () => {
+    expect(hasUnresolvedPlaceholders('Hello {{name:Ada}}')).toBe(true);
   });
 
   it('returns false for empty string', () => {
@@ -142,6 +168,21 @@ describe('getAutoFilledPlaceholders', () => {
     expect(result).toHaveProperty('day_of_week');
   });
 
+  it('offers the date in numbers and as day, month and year (#1284)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 9, 5, 12, 0, 0));
+    try {
+      const de = getAutoFilledPlaceholders({ locale: 'de' });
+      expect(de.short_date).toBe('05.10.2026');
+      expect(de.day).toBe('05');
+      expect(de.month).toBe('10');
+      expect(de.year).toBe('2026');
+      expect(getAutoFilledPlaceholders({ locale: 'en' }).short_date).toBe('10/05/2026');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('includes sender_name when provided', () => {
     const result = getAutoFilledPlaceholders({ senderName: 'John' });
     expect(result.sender_name).toBe('John');
@@ -168,6 +209,60 @@ describe('getPlaceholdersFromTemplate', () => {
       body: '{{name}} again',
     });
     expect(getPlaceholdersFromTemplate(tpl)).toEqual(['name']);
+  });
+});
+
+describe('getPlaceholderDefaults', () => {
+  it('returns the first default of each placeholder, subject first', () => {
+    const tpl = makeTemplate({
+      subject: 'Stay from {{arrival:Sat 13 Feb}}',
+      body: '{{greeting}}, see you {{arrival:Sun 14 Feb}} at {{time:15:00}} with {{guests}} {{guests:2}}',
+    });
+    expect(getPlaceholderDefaults(tpl)).toEqual(new Map([['arrival', 'Sat 13 Feb'], ['time', '15:00'], ['guests', '2']]));
+  });
+
+  it('decodes the default in an HTML body, not in a plain one', () => {
+    expect(getPlaceholderDefaults(makeTemplate({ body: '<p>{{company:Smith &amp; Co}}</p>', isHTML: true })))
+      .toEqual(new Map([['company', 'Smith & Co']]));
+    expect(getPlaceholderDefaults(makeTemplate({ body: '{{company:Smith &amp; Co}}' })))
+      .toEqual(new Map([['company', 'Smith &amp; Co']]));
+  });
+
+  it('takes no default across a tag or a line break', () => {
+    expect(getPlaceholderDefaults(makeTemplate({ body: '<p>{{name:<b>Ada</b>}}</p>', isHTML: true }))).toEqual(new Map());
+    expect(getPlaceholderDefaults(makeTemplate({ body: '{{name:Ada\nLovelace}}' }))).toEqual(new Map());
+  });
+
+  // The composer substitutes the kept default like a typed value.
+  it('gives an HTML body\'s default back escaped when it is substituted', () => {
+    const tpl = makeTemplate({ body: '<p>{{name:&lt;img src=x onerror=alert(1)&gt;}}</p>', isHTML: true });
+    const name = getPlaceholderDefaults(tpl).get('name')!;
+    expect(substitutePlaceholders(tpl.body, { name }, { html: true })).toBe('<p>&lt;img src=x onerror=alert(1)&gt;</p>');
+  });
+
+  it('takes a default with an address in a subject or a plain body', () => {
+    const tpl = makeTemplate({
+      subject: 'For {{contact:Jane <jane@x.com>}}',
+      body: 'Copy {{cc:Bob <bob@x.com>}}',
+    });
+    expect(getPlaceholdersFromTemplate(tpl)).toEqual(['contact', 'cc']);
+    expect(getPlaceholderDefaults(tpl)).toEqual(new Map([['contact', 'Jane <jane@x.com>'], ['cc', 'Bob <bob@x.com>']]));
+    expect(substitutePlaceholders(tpl.subject, { contact: 'Jane <jane@x.com>' })).toBe('For Jane <jane@x.com>');
+  });
+
+  it('still stops a default at a tag in an HTML body when the subject has an address', () => {
+    const tpl = makeTemplate({
+      subject: 'For {{contact:Jane <jane@x.com>}}',
+      body: '<p>{{name:<b>Ada</b>}}</p>',
+      isHTML: true,
+    });
+    expect(getPlaceholdersFromTemplate(tpl)).toEqual(['contact']);
+    expect(getPlaceholderDefaults(tpl)).toEqual(new Map([['contact', 'Jane <jane@x.com>']]));
+    expect(substitutePlaceholders(tpl.body, { name: 'x' }, { html: true })).toBe(tpl.body);
+  });
+
+  it('keeps an empty default', () => {
+    expect(getPlaceholderDefaults(makeTemplate({ body: '{{reason:}} {{note}}' }))).toEqual(new Map([['reason', '']]));
   });
 });
 
@@ -221,6 +316,20 @@ describe('importTemplates', () => {
     expect(result.templates[0].id).not.toBe('test-id');
   });
 
+  it('strips script and event handlers from an imported HTML body', () => {
+    // The body reaches the composer's placeholder preview as markup in the
+    // app document; it used to be kept exactly as the file had it.
+    const json = JSON.stringify({
+      type: 'webmail-templates',
+      version: 1,
+      templates: [{ name: 'Evil', isHTML: true, body: '<p>Hi {{name}}</p><img src=x onerror="alert(1)"><script>alert(2)</script>' }],
+    });
+    const body = importTemplates(json).templates[0].body;
+    expect(body).toContain('Hi {{name}}');
+    expect(body).not.toContain('onerror');
+    expect(body).not.toContain('<script');
+  });
+
   it('returns error for invalid JSON', () => {
     const result = importTemplates('not json');
     expect(result.templates).toHaveLength(0);
@@ -254,15 +363,33 @@ describe('importTemplates', () => {
     expect(result.errors).toContain('missing_template_name');
   });
 
-  it('sanitizes imported values against XSS', () => {
+  // Name, subject, category and a plain body are text, shown as text: markup
+  // in them is harmless and is kept as typed, not cut out or entity-encoded.
+  it('keeps angle brackets and ampersands in plain-text fields', () => {
     const json = JSON.stringify({
       type: 'webmail-templates',
       version: 1,
-      templates: [{ name: '<img onerror=alert(1) src=x>', subject: '<script>alert(1)</script>' }],
+      templates: [{
+        name: 'Sales <EU>',
+        subject: 'Re: {{recipient_name}} <{{recipient_email}}>',
+        category: 'R&D',
+        body: 'Please reply to <sales@example.com> if a<b & c',
+        isHTML: false,
+      }],
     });
-    const result = importTemplates(json);
-    expect(result.templates[0].name).not.toContain('onerror');
-    expect(result.templates[0].subject).not.toContain('<script>');
+    const [tpl] = importTemplates(json).templates;
+    expect(tpl.name).toBe('Sales <EU>');
+    expect(tpl.subject).toBe('Re: {{recipient_name}} <{{recipient_email}}>');
+    expect(tpl.category).toBe('R&D');
+    expect(tpl.body).toBe('Please reply to <sales@example.com> if a<b & c');
+  });
+
+  it('keeps plain-text fields of synced templates as typed', () => {
+    const [tpl] = parseSyncedTemplates([
+      { id: 't1', name: 'Sales', subject: 'a <= b', body: 'Write to <sales@example.com> & us', isHTML: false },
+    ])!;
+    expect(tpl.subject).toBe('a <= b');
+    expect(tpl.body).toBe('Write to <sales@example.com> & us');
   });
 
   it('handles missing templates array', () => {
@@ -406,5 +533,53 @@ describe('composeBodyHasUserContent', () => {
     const openEnded = '<p data-signature-block="start"></p><div>My signature</div>';
     expect(composeBodyHasUserContent(`<p></p>${openEnded}`)).toBe(false);
     expect(composeBodyHasUserContent(`<p>Hello Mr.</p>${openEnded}`)).toBe(true);
+  });
+});
+
+describe('embedTemplateImages', () => {
+  // A 1×1 PNG.
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const DATA = `data:image/png;base64,${PNG}`;
+  const uploader = () => {
+    let n = 0;
+    return vi.fn(async (_file: File) => ({ cid: `img${++n}@webmail` }));
+  };
+
+  it('uploads a data: image and tags it with the cid', async () => {
+    const upload = uploader();
+    const html = await embedTemplateImages(`<p>Plan</p><p><img src="${DATA}" alt="Floor plan"></p>`, upload);
+    expect(upload).toHaveBeenCalledTimes(1);
+    const file = upload.mock.calls[0][0];
+    expect(file).toMatchObject({ name: 'image-1.png', type: 'image/png' });
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0)));
+    const img = new DOMParser().parseFromString(html, 'text/html').querySelector('img')!;
+    expect(img.getAttribute('data-cid')).toBe('img1@webmail');
+    expect(img.getAttribute('src')).toBe(DATA);
+    expect(img.getAttribute('alt')).toBe('Floor plan');
+  });
+
+  it('uploads an image shown twice once', async () => {
+    const upload = uploader();
+    const html = await embedTemplateImages(`<img src="${DATA}"><img src="${DATA}">`, upload);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(html.match(/data-cid="img1@webmail"/g)).toHaveLength(2);
+  });
+
+  it('replaces a cid the template was saved with', async () => {
+    const html = await embedTemplateImages(`<img src="${DATA}" data-cid="old@webmail">`, uploader());
+    expect(html).toContain('data-cid="img1@webmail"');
+    expect(html).not.toContain('old@webmail');
+  });
+
+  it('leaves remote, cid: and non-raster images alone', async () => {
+    const upload = uploader();
+    const html = '<img src="https://example.com/a.png"><img src="cid:a@b"><img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=">';
+    expect(await embedTemplateImages(html, upload)).toBe(html);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('keeps an image as it is when its upload fails', async () => {
+    const html = `<img src="${DATA}">`;
+    expect(await embedTemplateImages(html, async () => null)).toBe(html);
   });
 });

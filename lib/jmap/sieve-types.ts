@@ -18,6 +18,11 @@ export interface SieveCapabilities {
 export type FilterConditionField =
   | 'from' | 'to' | 'cc' | 'subject' | 'header' | 'size' | 'body'
   | 'attachment'
+  // The address the server delivers to (the envelope recipient, RCPT TO),
+  // also for Bcc and list mail. Sieve `envelope "to"`; the comparators are
+  // address_is, domain_is and contains. Delivered mail does not keep it, so
+  // these rules act on new mail only.
+  | 'delivered_to'
   // Every message (Sieve `true`): no value, and always the comparator 'any'.
   | 'all';
 
@@ -26,6 +31,9 @@ export type FilterComparator =
   | 'is' | 'not_is'
   | 'starts_with' | 'ends_with'
   | 'matches'
+  // Sieve `:regex` (the "regex" extension), on header fields and the body.
+  // The value is one regular expression; commas in it are not separators.
+  | 'regex'
   | 'greater_than' | 'less_than'
   // For field === 'attachment':
   //   has_any  → message has any attachment (Content-Disposition: attachment)
@@ -141,12 +149,20 @@ export interface VacationAudience {
   only: 'internal' | 'external';
   /** The account's own domains (from its identities) when it was saved. */
   domains: string[];
+  /**
+   * The auto-reply's period when it was saved, as for FilterRule.activeFrom.
+   * Only kept where the senders are told apart around the include of
+   * Stalwart's "managed": outside the period that script answers nobody, and
+   * its include runs for every sender.
+   */
+  activeFrom?: string;
+  activeUntil?: string;
 }
 
 export interface FilterMetadata {
   /**
-   * 2 once a rule has a period or the vacation's forwarding or recipients are
-   * stored. Older builds only take version 1 as their own and would write
+   * 2 once a rule has a period, a regex or a "Delivered to" condition, or the
+   * vacation's forwarding or recipients are stored. Older builds only take version 1 as their own and would write
    * such a script back without these fields; anything else they leave alone.
    */
   version: 1 | 2;
@@ -157,7 +173,8 @@ export interface FilterMetadata {
   /** See VacationForward; kept while switched off, so the card remembers it. */
   vacationForward?: VacationForward;
   /**
-   * The script runs the server-managed "vacation" script via `include`.
+   * The script runs the server's vacation script ("vacation", or "managed"
+   * on Stalwart 1.2) via `include`.
    * Servers like Stalwart keep one active script, so a VacationResponse
    * that activates its own script would otherwise switch the filters off.
    */

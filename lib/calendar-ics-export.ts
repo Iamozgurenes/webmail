@@ -1,15 +1,27 @@
-import type { CalendarEvent } from "@/lib/jmap/types";
+import type { CalendarEvent, CalendarParticipant } from "@/lib/jmap/types";
+import { descriptionAsText } from "@/lib/calendar-description";
 
-const MAX_LINE_OCTETS = 74;
+const MAX_LINE_OCTETS = 75;
+const utf8 = new TextEncoder();
 
+// RFC 5545 §3.1: lines of at most 75 octets, folded between characters. Cut
+// by UTF-16 units, a fold could split an emoji, which the file then held as
+// two U+FFFD.
 function foldLine(line: string): string {
-  if (line.length <= MAX_LINE_OCTETS) return line;
-  const chunks: string[] = [line.slice(0, MAX_LINE_OCTETS)];
-  let pos = MAX_LINE_OCTETS;
-  while (pos < line.length) {
-    chunks.push(" " + line.slice(pos, pos + MAX_LINE_OCTETS - 1));
-    pos += MAX_LINE_OCTETS - 1;
+  const chunks: string[] = [];
+  let chunk = "";
+  let octets = 0;
+  for (const char of line) {
+    const size = utf8.encode(char).length;
+    if (octets + size > MAX_LINE_OCTETS) {
+      chunks.push(chunk);
+      chunk = " ";
+      octets = 1;
+    }
+    chunk += char;
+    octets += size;
   }
+  chunks.push(chunk);
   return chunks.join("\r\n");
 }
 
@@ -20,6 +32,14 @@ function escapeText(value: string): string {
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
     .replace(/\r\n|\r|\n/g, "\\n");
+}
+
+// RFC 5545 §3.2: a parameter value holding ":", ";" or "," is quoted, and
+// can't hold a DQUOTE or a line break. Unquoted, "CN=Ops: Alice" ended the
+// parameters at the colon.
+function paramValue(value: string): string {
+  const clean = value.replace(/"/g, "'").replace(/[\r\n]+/g, " ");
+  return /[:;,]/.test(clean) ? `"${clean}"` : clean;
 }
 
 function stripDateSeparators(value: string): string {
@@ -36,7 +56,7 @@ function formatNow(): string {
 
 function pushDateProp(
   lines: string[],
-  prop: "DTSTART" | "DTEND",
+  prop: "DTSTART" | "DTEND" | "EXDATE",
   value: string,
   showWithoutTime: boolean,
   tz?: string | null,
@@ -93,14 +113,39 @@ function pushAlerts(lines: string[], event: CalendarEvent): void {
   }
 }
 
-export function eventToICS(event: CalendarEvent): string {
+// The participant's scheduling address: Stalwart 1.0 keeps it only in
+// calendarAddress, older data in email or sendTo.
+function participantAddress(p: CalendarParticipant): string {
+  const address = p.email || p.calendarAddress || p.sendTo?.imip || "";
+  return address.replace(/^mailto:/i, "").trim();
+}
+
+// The days taken out of a series (RFC 5545 EXDATE), in the form of DTSTART.
+function pushExcludedDates(lines: string[], event: CalendarEvent): void {
+  if (!event.recurrenceRules?.length || !event.recurrenceOverrides) return;
+  for (const [recurrenceId, override] of Object.entries(event.recurrenceOverrides)) {
+    if (!(override as { excluded?: boolean } | null)?.excluded) continue;
+    pushDateProp(lines, "EXDATE", recurrenceId, event.showWithoutTime, event.timeZone);
+  }
+}
+
+export interface EventICSOptions {
+  /**
+   * The iTIP method: PUBLISH for a file to import, REQUEST for an invitation
+   * someone forwards (RFC 5546 §3.2.2.6), which keeps the organiser and
+   * attendees so the new person's answer goes to the organiser.
+   */
+  method?: "PUBLISH" | "REQUEST";
+}
+
+export function eventToICS(event: CalendarEvent, options: EventICSOptions = {}): string {
   const now = formatNow();
   const lines: string[] = [
     "BEGIN:VCALENDAR",
-    "PRODID:-//JMAP-Webmail//EN",
+    "PRODID:-//Bulwark Mail//Bulwark Webmail//EN",
     "VERSION:2.0",
     "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH",
+    `METHOD:${options.method ?? "PUBLISH"}`,
     "BEGIN:VEVENT",
     `UID:${event.uid}`,
     `DTSTAMP:${now}`,
@@ -120,7 +165,9 @@ export function eventToICS(event: CalendarEvent): string {
   }
 
   if (event.title) lines.push(`SUMMARY:${escapeText(event.title)}`);
-  if (event.description) lines.push(`DESCRIPTION:${escapeText(event.description)}`);
+  // DESCRIPTION is plain text; an HTML description goes out as its text.
+  const description = descriptionAsText(event);
+  if (description) lines.push(`DESCRIPTION:${escapeText(description)}`);
   if (event.status) lines.push(`STATUS:${event.status.toUpperCase()}`);
   if (event.privacy) lines.push(`CLASS:${event.privacy.toUpperCase()}`);
   if (event.freeBusyStatus) {
@@ -138,19 +185,25 @@ export function eventToICS(event: CalendarEvent): string {
   }
 
   if (event.participants) {
-    const organizer = Object.values(event.participants).find((p) => p.roles?.owner);
-    if (organizer) {
-      const email = organizer.email || organizer.sendTo?.imip?.replace("mailto:", "");
-      if (email) {
-        const cn = organizer.name ? `;CN=${escapeText(organizer.name)}` : "";
-        lines.push(`ORGANIZER${cn}:mailto:${email}`);
-      }
+    // The organizer: the owner participant, else the event's organizer
+    // address (Stalwart writes ORGANIZER there, and its participant may
+    // carry no roles at all).
+    const owner = Object.values(event.participants).find((p) => p.roles?.owner && participantAddress(p));
+    const organizerEmail = owner
+      ? participantAddress(owner)
+      : (event.organizerCalendarAddress || "").replace(/^mailto:/i, "").trim();
+    const organizer = owner ?? Object.values(event.participants).find(
+      (p) => organizerEmail && participantAddress(p).toLowerCase() === organizerEmail.toLowerCase(),
+    );
+    if (organizerEmail) {
+      const cn = organizer?.name ? `;CN=${paramValue(organizer.name)}` : "";
+      lines.push(`ORGANIZER${cn}:mailto:${organizerEmail}`);
     }
     for (const p of Object.values(event.participants)) {
-      if (p.roles?.owner) continue;
-      const email = p.email || p.sendTo?.imip?.replace("mailto:", "");
+      if (p === organizer) continue;
+      const email = participantAddress(p);
       if (!email) continue;
-      const cn = p.name ? `;CN=${escapeText(p.name)}` : "";
+      const cn = p.name ? `;CN=${paramValue(p.name)}` : "";
       const partstat = p.participationStatus
         ? `;PARTSTAT=${p.participationStatus.toUpperCase()}`
         : ";PARTSTAT=NEEDS-ACTION";
@@ -160,6 +213,7 @@ export function eventToICS(event: CalendarEvent): string {
   }
 
   pushFrequencyRule(lines, event);
+  pushExcludedDates(lines, event);
   pushAlerts(lines, event);
 
   lines.push("END:VEVENT");

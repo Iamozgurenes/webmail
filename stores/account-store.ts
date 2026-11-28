@@ -1,6 +1,29 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { mainWindowStorage } from '@/lib/popout/window-role';
+import { IS_DESKTOP_BUILD } from '@/lib/desktop/flag';
+import { forgetDesktopServer } from '@/lib/desktop/bridge';
 import { generateAccountId, generateAvatarColor, getMaxAccounts } from '@/lib/account-utils';
+import { authHooks } from '@/lib/plugin-hooks';
+import { clearEvicted, dropEvictedOwner, isEvicted, mailServerKey, markEvicted, rememberEvictedOwner } from '@/lib/offline/state';
+
+export type AccountRemovalReason = 'explicit' | 'evicted' | 'wiped';
+
+const removalListeners = new Set<(accountId: string, reason: AccountRemovalReason) => void>();
+
+/** Told when an account's session is evicted or its entry leaves the registry. */
+export function onAccountRemoved(listener: (accountId: string, reason: AccountRemovalReason) => void): () => void {
+  removalListeners.add(listener);
+  return () => removalListeners.delete(listener);
+}
+
+function sameServerOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return a === b;
+  }
+}
 
 export interface AccountEntry {
   /** Unique key: `${username}@${serverHostname}` */
@@ -43,6 +66,12 @@ export interface AccountEntry {
   avatarColor: string;
   /** Timestamp of last successful login */
   lastLoginAt: number;
+  /**
+   * When the user last signed in to it with a password, token or provider
+   * login (not a restore). The organisation's maximum session length counts
+   * from here. `undefined` = signed in before this was recorded.
+   */
+  signedInAt?: number;
   /** Whether this account is currently connected */
   isConnected: boolean;
   /** Whether this account had a connection error */
@@ -50,6 +79,16 @@ export interface AccountEntry {
   errorMessage?: string;
   /** Whether this is the default account (loaded on app start) */
   isDefault: boolean;
+  /**
+   * Brought back from the account list backup and not signed in on this
+   * device yet. Kept across reloads, and opening it leads to the sign-in form.
+   */
+  awaitingSignIn?: boolean;
+  /**
+   * Opened by an admin through an impersonation handoff rather than by the
+   * mailbox owner. The server says so each time the session is restored.
+   */
+  impersonated?: boolean;
 }
 
 interface AccountState {
@@ -58,7 +97,13 @@ interface AccountState {
   defaultAccountId: string | null;
 
   addAccount: (entry: Omit<AccountEntry, 'id' | 'cookieSlot' | 'avatarColor'>) => string;
-  removeAccount: (accountId: string) => void;
+  /**
+   * `reason`: 'explicit' when someone signed the account out or removed it, its
+   * offline data goes with it; 'evicted' when the app dropped it by itself.
+   */
+  removeAccount: (accountId: string, reason?: AccountRemovalReason) => void;
+  /** End a remembered session without forgetting its sign-in target. */
+  requireSignIn: (accountId: string) => void;
   setActiveAccount: (accountId: string) => void;
   setDefaultAccount: (accountId: string) => void;
   getDefaultAccount: () => AccountEntry | null;
@@ -81,19 +126,28 @@ export const useAccountStore = create<AccountState>()(
         const state = get();
 
         const id = generateAccountId(entry.username, entry.serverUrl);
+        clearEvicted(id);
+        dropEvictedOwner(id);
         if (state.accounts.some((a) => a.id === id)) {
-          // Already exists - update mutable fields and return existing id
+          // Already exists - update mutable fields and return existing id.
+          // The id leaves out the port and path, so it can be a second server
+          // on the same host: the entry names the server signed in to now
+          // (the sign-in wiped what the device kept for the other one,
+          // lib/offline/state.ts checkStoreOwner).
           set((s) => ({
             accounts: s.accounts.map((a) =>
               a.id === id
                 ? {
                     ...a,
+                    ...(mailServerKey(a.serverUrl) !== mailServerKey(entry.serverUrl) ? { serverUrl: entry.serverUrl } : {}),
                     rememberMe: entry.rememberMe,
                     isConnected: entry.isConnected,
                     hasError: entry.hasError,
                     errorMessage: undefined,
                     lastLoginAt: entry.lastLoginAt,
                     authMode: entry.authMode,
+                    // Any sign-in ends the wait, whichever way it went.
+                    awaitingSignIn: entry.awaitingSignIn,
                   }
                 : a
             ),
@@ -124,11 +178,38 @@ export const useAccountStore = create<AccountState>()(
           activeAccountId: s.activeAccountId ?? id,
           defaultAccountId: isDefault ? id : s.defaultAccountId,
         }));
+        void authHooks.onAccountAdd.emit({ accountId: id });
 
         return id;
       },
 
-      removeAccount: (accountId) => {
+      requireSignIn: (accountId) => {
+        const account = get().getAccountById(accountId);
+        if (!account) return;
+        // An admin's impersonation ran on an app password that has ended:
+        // nobody here can sign in to it again.
+        if ((!account.rememberMe && !account.awaitingSignIn) || account.impersonated) {
+          get().removeAccount(accountId, 'evicted');
+          return;
+        }
+        if (!isEvicted(accountId)) markEvicted(accountId);
+        if (IS_DESKTOP_BUILD && isEvicted(accountId)) rememberEvictedOwner(accountId, account);
+        for (const listener of [...removalListeners]) listener(accountId, 'evicted');
+        get().updateAccount(accountId, {
+          awaitingSignIn: true, isConnected: false, hasError: false, errorMessage: undefined,
+          providerSession: false,
+        });
+        if (get().activeAccountId === accountId) set({ activeAccountId: null });
+      },
+
+      removeAccount: (accountId, reason = 'explicit') => {
+        if (!get().accounts.some((a) => a.id === accountId)) return;
+        const leaving = get().accounts.find((a) => a.id === accountId);
+        if (reason === 'evicted') {
+          markEvicted(accountId);
+          if (IS_DESKTOP_BUILD && leaving && isEvicted(accountId)) rememberEvictedOwner(accountId, leaving);
+        }
+        for (const listener of [...removalListeners]) listener(accountId, reason);
         set((s) => {
           const remaining = s.accounts.filter((a) => a.id !== accountId);
           const wasDefault = s.defaultAccountId === accountId;
@@ -152,6 +233,11 @@ export const useAccountStore = create<AccountState>()(
             defaultAccountId: newDefault,
           };
         });
+        void authHooks.onAccountRemove.emit({ accountId });
+        // The desktop app stops trusting a server its last account left.
+        if (IS_DESKTOP_BUILD && leaving && !get().accounts.some((a) => sameServerOrigin(a.serverUrl, leaving.serverUrl))) {
+          forgetDesktopServer(leaving.serverUrl, 'signed-out');
+        }
       },
 
       setActiveAccount: (accountId) => {
@@ -229,6 +315,7 @@ export const useAccountStore = create<AccountState>()(
     }),
     {
       name: 'account-registry',
+      storage: createJSONStorage(mainWindowStorage),
       partialize: (state) => ({
         accounts: state.accounts,
         activeAccountId: state.activeAccountId,

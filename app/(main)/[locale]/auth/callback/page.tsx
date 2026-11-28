@@ -7,17 +7,45 @@ import { useAuthStore } from "@/stores/auth-store";
 import { apiFetch, getPathPrefix, toRouterPath } from "@/lib/browser-navigation";
 import { buildSettingsPath } from "@/lib/deep-links";
 import { LITE_OAUTH_AVAILABLE, getLiteOAuthRedirectUri } from "@/lib/auth/lite-oauth";
-import { Loader2, AlertCircle } from "@/components/icons";
+import { IS_LITE } from "@/lib/lite";
+import { AlertCircle } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useParams } from "next/navigation";
+import { buildMobileHandoffUrl, desktopHandoffDeclineUrl, desktopHandoffPort, desktopHandoffTarget, handoffTarget } from "@/lib/auth/mobile-handoff";
+import { confirmMobileHandoffCodeUrl, discardDesktopSignIn } from "@/lib/auth/mobile-handoff-client";
+import { MobileHandoffConsent } from "@/components/auth/mobile-handoff-consent";
+import { MailSkeleton } from "@/components/boot-skeleton/mail-skeleton";
+import { useSkeletonLabels } from "@/components/boot-skeleton/use-skeleton-labels";
 
 function OAuthCallbackInner() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const t = useTranslations("login");
+  const { labels } = useSkeletonLabels();
   const { loginWithOAuth, loginWithServerSso } = useAuthStore();
   const [error, setError] = useState<string | null>(null);
+  // A sign-in started for the mobile app, waiting for the user to confirm
+  // the handoff (lib/auth/mobile-handoff.ts).
+  const [pendingHandoff, setPendingHandoff] = useState<{
+    url: string | null;
+    resolveUrl?: () => Promise<string | null>;
+    username: string;
+    /** The desktop app's: what ends it, if the user says no or leaves. */
+    desktop?: { code: string; target: string; state: string };
+  } | null>(null);
+  // Unanswered, and the tab goes: the tokens the server parked go too. A yes has left this
+  // to the app, and "Not now" has already said.
+  const desktopPending = pendingHandoff?.desktop;
+  const desktopAnswered = useRef(false);
+  useEffect(() => {
+    if (!desktopPending) return;
+    const leave = () => {
+      if (!desktopAnswered.current) discardDesktopSignIn(desktopPending.code);
+    };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, [desktopPending]);
   // The authorization code is single-use. React's development double effect
   // ran this twice: the second pass no longer saw the pairing re-auth flag
   // (the first had removed it) and spent the code on the login flow instead.
@@ -29,6 +57,16 @@ function OAuthCallbackInner() {
     const code = searchParams.get("code");
     const state = searchParams.get("state");
     const errorParam = searchParams.get("error");
+    // RFC 9207: the issuer that answered, passed on so the server can refuse a
+    // code from another one than the sign-in was sent to.
+    const iss = searchParams.get("iss");
+
+    // An authorization answer names each of these once (RFC 6749 section
+    // 4.1.2, RFC 9207); an address that repeats one is not taken.
+    if (["code", "state", "iss"].some((name) => searchParams.getAll(name).length > 1)) {
+      setError("token_exchange_failed");
+      return;
+    }
 
     if (errorParam) {
       setError(errorParam === "access_denied" ? "access_denied" : "token_exchange_failed");
@@ -60,7 +98,7 @@ function OAuthCallbackInner() {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             credentials: "include",
-            body: JSON.stringify({ code, state }),
+            body: JSON.stringify({ code, state, ...(iss ? { iss } : {}) }),
           });
           if (!res.ok) {
             setError("token_exchange_failed");
@@ -83,6 +121,14 @@ function OAuthCallbackInner() {
     }
 
     const savedState = sessionStorage.getItem("oauth_state");
+
+    // Back from the app lands here again, with the code the sign-in already
+    // spent. Lite has no server-side flow to try it with: while that sign-in
+    // is on, go on to the app instead of saying the sign-in did not work.
+    if (!savedState && IS_LITE && useAuthStore.getState().isAuthenticated) {
+      router.replace(toRouterPath(`${getPathPrefix(params.locale as string)}/${params.locale}`));
+      return;
+    }
 
     if (savedState) {
       // Classic flow - sessionStorage has the PKCE state (same-tab OAuth)
@@ -107,7 +153,7 @@ function OAuthCallbackInner() {
         ? getLiteOAuthRedirectUri()
         : `${window.location.origin}${prefix}/${params.locale}/auth/callback`;
 
-      loginWithOAuth(serverUrl, code, codeVerifier, redirectUri, serverId)
+      loginWithOAuth(serverUrl, code, codeVerifier, redirectUri, serverId, iss ?? undefined)
         .then((success) => {
           if (success) {
             sessionStorage.removeItem("oauth_state");
@@ -123,7 +169,9 @@ function OAuthCallbackInner() {
                 redirectTo = saved;
               }
             } catch { /* sessionStorage may be unavailable */ }
-            router.push(toRouterPath(redirectTo));
+            // The code is spent: the callback address leaves the history, so
+            // Back does not come here to try it again.
+            router.replace(toRouterPath(redirectTo));
           } else {
             setError("token_exchange_failed");
           }
@@ -135,14 +183,14 @@ function OAuthCallbackInner() {
       // Server-side SSO flow - state was stored in encrypted httpOnly cookie.
       // Branch on mobile handoff first: the login page left a marker in
       // sessionStorage if it kicked this OAuth dance off for the mobile app.
-      let mobileRedirectUri: string | null = null;
+      let mobileRedirectUri = "";
       let mobileState: string | null = null;
       try {
-        mobileRedirectUri = sessionStorage.getItem("mobile_redirect_uri");
+        mobileRedirectUri = handoffTarget(sessionStorage.getItem("mobile_redirect_uri"));
         mobileState = sessionStorage.getItem("mobile_state");
       } catch { /* sessionStorage may be unavailable */ }
 
-      if (mobileRedirectUri && mobileRedirectUri.startsWith("bulwarkmobile://")) {
+      if (mobileRedirectUri) {
         // Drive /api/auth/sso/complete directly so we can read the tokens
         // out of the response - loginWithServerSso would consume them and
         // wire up the webmail auth store, which isn't useful here. The
@@ -154,13 +202,42 @@ function OAuthCallbackInner() {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               credentials: "include",
-              body: JSON.stringify({ code, state }),
+              body: JSON.stringify({ code, state, ...(iss ? { iss } : {}) }),
             });
             if (!res.ok) {
               setError("token_exchange_failed");
               return;
             }
             const data = await res.json();
+            if (typeof data.mobile_handoff_code === "string" && data.mobile_handoff_code) {
+              // The app sent a PKCE challenge: the server kept the tokens and
+              // the link carries only a one-time code (bulwarkmail.org/docs/development/mobile-handoff).
+              // The code starts working when the user confirms.
+              const handoffCode: string = data.mobile_handoff_code;
+              const handoffState = typeof data.mobile_state === "string" ? data.mobile_state : mobileState ?? "";
+              try {
+                sessionStorage.removeItem("mobile_redirect_uri");
+                sessionStorage.removeItem("mobile_state");
+              } catch { /* ignore */ }
+              const desktopTarget = desktopHandoffTarget(mobileRedirectUri);
+              setPendingHandoff({
+                url: null,
+                resolveUrl: () => {
+                  desktopAnswered.current = true;
+                  return confirmMobileHandoffCodeUrl({
+                    target: mobileRedirectUri,
+                    code: handoffCode,
+                    state: handoffState,
+                  });
+                },
+                ...(desktopTarget ? { desktop: { code: handoffCode, target: desktopTarget, state: handoffState } } : {}),
+                // Who is being handed over, where the server could say. Its address otherwise.
+                username: desktopTarget && typeof data.account === "string" && data.account
+                  ? data.account
+                  : typeof data.server_url === "string" ? data.server_url : "",
+              });
+              return;
+            }
             const serverUrl = data.server_url as string | undefined;
             const accessToken = data.access_token as string | undefined;
             const tokenEndpoint = data.token_endpoint as string | undefined;
@@ -187,7 +264,12 @@ function OAuthCallbackInner() {
               sessionStorage.removeItem("mobile_redirect_uri");
               sessionStorage.removeItem("mobile_state");
             } catch { /* ignore */ }
-            window.location.replace(`${mobileRedirectUri}#${fragment.toString()}`);
+            // Shown to the user first; the navigation happens on their confirmation.
+            setPendingHandoff({
+              url: buildMobileHandoffUrl(mobileRedirectUri, Object.fromEntries(fragment)),
+              // The complete route names the account's server, not the user.
+              username: typeof data.username === "string" ? data.username : serverUrl,
+            });
           } catch {
             setError("token_exchange_failed");
           }
@@ -196,7 +278,7 @@ function OAuthCallbackInner() {
       }
 
       const ssoPrefix = getPathPrefix(params.locale as string);
-      loginWithServerSso(code, state)
+      loginWithServerSso(code, state, iss ?? undefined)
         .then((success) => {
           if (success) {
             let redirectTo = `${ssoPrefix}/${params.locale}`;
@@ -207,7 +289,7 @@ function OAuthCallbackInner() {
                 redirectTo = saved;
               }
             } catch { /* sessionStorage may be unavailable */ }
-            router.push(toRouterPath(redirectTo));
+            router.replace(toRouterPath(redirectTo));
           } else {
             setError("token_exchange_failed");
           }
@@ -219,6 +301,36 @@ function OAuthCallbackInner() {
       setError("invalid_state");
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (pendingHandoff) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/20">
+        <MobileHandoffConsent
+          url={pendingHandoff.url}
+          resolveUrl={pendingHandoff.resolveUrl ?? null}
+          username={pendingHandoff.username}
+          desktopPort={pendingHandoff.desktop ? desktopHandoffPort(pendingHandoff.desktop.target) : undefined}
+          onError={() => {
+            setPendingHandoff(null);
+            setError("token_exchange_failed");
+          }}
+          onCancel={() => {
+            const desktop = pendingHandoff.desktop;
+            setPendingHandoff(null);
+            if (desktop) {
+              // Ends the flow here and at the app. A plain login page from here would be a way
+              // to get a browser session nobody asked for.
+              desktopAnswered.current = true;
+              discardDesktopSignIn(desktop.code);
+              window.location.replace(desktopHandoffDeclineUrl(desktop.target, desktop.state));
+              return;
+            }
+            router.push(toRouterPath(`${getPathPrefix(params.locale as string)}/${params.locale}/login`));
+          }}
+        />
+      </div>
+    );
+  }
 
   if (error) {
     return (
@@ -244,27 +356,16 @@ function OAuthCallbackInner() {
     );
   }
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/20">
-      <div className="w-full max-w-sm mx-auto px-4 text-center" role="status">
-        <Loader2 className="w-8 h-8 animate-spin text-primary mx-auto mb-4" />
-        <p className="text-muted-foreground text-sm">{t("oauth_completing")}</p>
-      </div>
-    </div>
-  );
+  // A finished sign-in lands in the mailbox (or the page saved before it),
+  // so the mail page's skeleton: it stays in place while the app loads there.
+  return <MailSkeleton label={t("oauth_completing")} labels={labels} />;
 }
 
 export default function OAuthCallbackPage() {
+  const t = useTranslations("login");
+  const { labels } = useSkeletonLabels();
   return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background via-background to-muted/20">
-          <div className="w-full max-w-sm mx-auto px-4 text-center" role="status">
-            <Loader2 className="w-8 h-8 animate-spin text-primary mx-auto mb-4" />
-          </div>
-        </div>
-      }
-    >
+    <Suspense fallback={<MailSkeleton label={t("oauth_completing")} labels={labels} />}>
       <OAuthCallbackInner />
     </Suspense>
   );

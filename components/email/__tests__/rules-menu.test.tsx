@@ -8,16 +8,24 @@ const targets = new Map<string, QuickRuleTarget | null>();
 vi.mock('@/lib/filters/quick-rule-target', () => ({
   resolveQuickRuleTarget: (email: Email) => targets.get(email.id) ?? null,
   getOwnAddresses: () => new Set(['me@example.org']),
+  getRuleAccountAddresses: () => ({ own: new Set(['me@example.org']), main: new Set(['me@example.org']) }),
   knownListId: () => null,
   loadListIds: async () => {},
   sourceMailboxOf: () => ({ id: 'inbox' }),
 }));
 
 const runPresetRule = vi.fn(async () => {});
+const openRuleWithSenders = vi.fn(async () => {});
 vi.mock('@/lib/filters/quick-rule-flow', () => ({
   runPresetRule: (...args: unknown[]) => runPresetRule(...(args as [])),
+  openRuleWithSenders: (...args: unknown[]) => openRuleWithSenders(...(args as [])),
   ensureFiltersStatus: () => {},
   openFilterSettings: async () => {},
+}));
+
+const readAccountFilters = vi.fn(async () => ({ parsed: { isOpaque: false, rules: [] } }));
+vi.mock('@/lib/filters/account-filters', () => ({
+  readAccountFilters: (...args: unknown[]) => readAccountFilters(...(args as [])),
 }));
 
 const { RulesContextSubMenu } = await import('../rules-menu');
@@ -25,6 +33,7 @@ const { ContextMenu } = await import('@/components/ui/context-menu');
 const { useAuthStore } = await import('@/stores/auth-store');
 const { useFilterStore } = await import('@/stores/filter-store');
 const { useSettingsStore } = await import('@/stores/settings-store');
+const { useQuickRuleStore } = await import('@/stores/quick-rule-store');
 
 const client = { name: 'client-a' };
 const mailboxes = [
@@ -66,9 +75,57 @@ describe('Rules entry of the message menu', () => {
   beforeEach(() => {
     targets.clear();
     runPresetRule.mockClear();
+    openRuleWithSenders.mockClear();
+    readAccountFilters.mockReset();
+    readAccountFilters.mockResolvedValue({ parsed: { isOpaque: false, rules: [] } });
     useAuthStore.setState({ client } as never);
     useFilterStore.setState({ selectedAccountId: 'a', isSupported: true, isLoading: false, error: null, isOpaque: false });
     useSettingsStore.setState({ emailKeywords: [{ id: 'work', label: 'Work', color: 'blue' }] } as never);
+  });
+
+  it('offers editable existing rules and opens the selected one with the message sender', async () => {
+    const t = target();
+    targets.set('e1', t);
+    const existing = {
+      id: 'existing',
+      name: 'Newsletters',
+      enabled: true,
+      matchType: 'all',
+      conditions: [{ field: 'subject', comparator: 'contains', value: 'weekly' }],
+      actions: [{ type: 'mark_read' }],
+      stopProcessing: false,
+    };
+    readAccountFilters.mockResolvedValue({
+      parsed: {
+        isOpaque: false,
+        rules: [
+          existing,
+          { ...existing, id: 'external', name: 'External', origin: 'external' },
+          // Needs both: a From condition added here would narrow it to Anna's mail.
+          {
+            ...existing,
+            id: 'both',
+            name: 'Both',
+            conditions: [...existing.conditions, { field: 'to', comparator: 'contains', value: 'team@' }],
+          },
+        ],
+      },
+    } as never);
+    renderMenu(email('e1'));
+    openRules();
+    expect(screen.getByTestId('rules:add-sender').getAttribute('title')).toBe('anna@acme.com');
+    fireEvent.mouseEnter(screen.getByTestId('rules:add-sender').parentElement!);
+    const item = await screen.findByTestId('rules:add-sender:existing');
+    expect(screen.queryByTestId('rules:add-sender:external')).toBeNull();
+    expect(screen.queryByTestId('rules:add-sender:both')).toBeNull();
+    fireEvent.click(item);
+    expect(openRuleWithSenders).toHaveBeenCalledWith(
+      t,
+      'existing',
+      [{ email: 'anna@acme.com', name: 'Anna Schmidt' }],
+      'inbox',
+      expect.any(Object),
+    );
   });
 
   it('is hidden for an account without Sieve', () => {
@@ -124,6 +181,24 @@ describe('Rules entry of the message menu', () => {
     }]);
   });
 
+  it('lists folders in Move-list order, with a read-only parent greyed above its subfolders', () => {
+    const boxes = [
+      { id: 'zeta', name: 'Zeta', role: null, parentId: null, sortOrder: 0, myRights: { mayAddItems: true } },
+      { id: 'trash', name: 'Trash', role: 'trash', parentId: null, sortOrder: 9, myRights: { mayAddItems: true } },
+      { id: 'inbox', name: 'Inbox', role: 'inbox', parentId: null, sortOrder: 5, myRights: { mayAddItems: true } },
+      { id: 'shared', name: 'Shared', role: null, parentId: null, sortOrder: 0, myRights: { mayAddItems: false } },
+      { id: 'alpha', name: 'alpha', role: null, parentId: 'shared', sortOrder: 0, myRights: { mayAddItems: true } },
+    ] as unknown as Mailbox[];
+    targets.set('e1', target({ mailboxes: boxes }));
+    renderMenu(email('e1'));
+    openRules();
+    fireEvent.mouseEnter(screen.getByTestId('rules:move_sender').parentElement!);
+    const rows = screen.getAllByTestId(/^rules:move_sender:/).map((el) => el.getAttribute('data-testid'));
+    expect(rows).toEqual(['rules:move_sender:inbox', 'rules:move_sender:trash', 'rules:move_sender:shared', 'rules:move_sender:alpha', 'rules:move_sender:zeta', 'rules:move_sender:new-folder']);
+    expect(screen.getByTestId('rules:move_sender:shared')).toBeDisabled();
+    expect(screen.getByTestId('rules:move_sender:shared').closest('[data-native-submenu]')).not.toBeNull();
+  });
+
   it('disables Block sender with a hint when the account has no Junk folder', () => {
     targets.set('e1', target());
     renderMenu(email('e1'));
@@ -141,5 +216,19 @@ describe('Rules entry of the message menu', () => {
     expect(screen.queryByTestId('rules:block')).toBeNull();
     expect(screen.getByTestId('rules:create')).not.toBeDisabled();
     expect(screen.getByTestId('rules:manage')).toBeInTheDocument();
+  });
+
+  // mail-p3-9: Create rule… opened with a blank From and a "To me" chip.
+  it('starts Create rule… with From set to the sender, and offers sender and domain before the subject', () => {
+    targets.set('e1', target());
+    const message = { ...email('e1'), subject: 'Re: Invoice 42', to: [{ email: 'me@example.org' }] } as Email;
+    renderMenu(message);
+    openRules();
+    fireEvent.click(screen.getByTestId('rules:create'));
+    const editor = useQuickRuleStore.getState().editor!;
+    expect(editor.rule.conditions).toEqual([{ field: 'from', comparator: 'address_is', value: 'anna@acme.com' }]);
+    // Mail to the account's own address is all its mail: no To chip.
+    expect(editor.suggestions.map((s) => s.id)).toEqual(['sender', 'domain', 'subject']);
+    useQuickRuleStore.getState().closeEditor();
   });
 });

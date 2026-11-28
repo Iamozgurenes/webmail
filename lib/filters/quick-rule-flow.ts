@@ -5,8 +5,11 @@ import { keywordPointer, pointerToken } from '@/lib/jmap/patch-pointer';
 import { toast } from '@/stores/toast-store';
 import type { ToastAction } from '@/components/ui/toast';
 import { useAuthStore } from '@/stores/auth-store';
-import { useEmailStore, type BatchActionTarget } from '@/stores/email-store';
+import { resolveEmailBlobContext, useEmailStore, type BatchActionTarget } from '@/stores/email-store';
+import { emailKeyFor } from '@/lib/thread-utils';
 import { useFilterStore } from '@/stores/filter-store';
+import { emailHooks } from '@/lib/plugin-hooks';
+import { createMailboxWithHooks } from '@/lib/plugin-mail-hooks';
 import { useQuickRuleStore, type NewFolderRequest, type QuickRuleEditor } from '@/stores/quick-rule-store';
 import {
   FiltersChangedError,
@@ -14,16 +17,21 @@ import {
   readAccountFilters,
   restoreAccountFilters,
   updateAccountFilters,
+  FiltersSaveVetoedError,
   type FiltersChange,
 } from './account-filters';
 import {
+  addSendersToRule,
   applyQuickRule,
   buildPresetRule,
   insertRuleAtTop,
+  isBulwarkRule,
   replaceOrInsertRule,
+  takesSenders,
   type QuickRuleOutcome,
   type QuickRulePreset,
   type QuickRuleSubject,
+  type RuleSender,
   type Translate,
 } from './quick-rules';
 import {
@@ -31,10 +39,12 @@ import {
   retroactiveSupport,
   retroProperties,
   retroQueryFilter,
+  skipsSpam,
   toRetroMessage,
   type RetroPlan,
 } from './retroactive';
 import type { QuickRuleTarget } from './quick-rule-target';
+import { applyRuleToScope, planRuleForScope, trashedBy, type ApplyScope } from './rule-scope';
 
 /** Translators for the namespaces the flow speaks in. */
 export interface QuickRuleText {
@@ -87,6 +97,8 @@ function refreshFilterStore(target: QuickRuleTarget): void {
 }
 
 function reportWriteError(error: unknown, target: QuickRuleTarget, text: QuickRuleText): void {
+  // The plugin that stopped the save is expected to have told the user.
+  if (error instanceof FiltersSaveVetoedError) return;
   if (error instanceof OpaqueFiltersError) {
     useQuickRuleStore.getState().setStatus(target.key, 'opaque');
     toast.error(text.menu('rules.opaque_hint'));
@@ -103,6 +115,7 @@ export async function planOnServer(
 ): Promise<RetroPlan> {
   if (!sourceMailboxId || !retroactiveSupport(rule).ok) return EMPTY_PLAN;
   const mailbox = target.mailboxes.find(m => m.id === sourceMailboxId);
+  if (mailbox?.role === 'junk' && skipsSpam(rule)) return EMPTY_PLAN;
   const records = await target.client.queryEmailFields(
     retroQueryFilter(rule, mailbox?.originalId || sourceMailboxId),
     retroProperties(rule),
@@ -124,7 +137,11 @@ async function planSafely(target: QuickRuleTarget, rule: FilterRule, sourceMailb
  * counters update as they do for a manual move. Keyword and copy steps have
  * no batch action; they go to the server directly and patch loaded rows.
  */
-export async function executePlan(target: QuickRuleTarget, plan: RetroPlan): Promise<void> {
+/**
+ * Carry out the plan's steps in order. Returns false when a plugin stopped a
+ * step (it tells the user why); the steps after it don't run.
+ */
+export async function executePlan(target: QuickRuleTarget, plan: RetroPlan): Promise<boolean> {
   const store = () => useEmailStore.getState();
   const viewClient = useAuthStore.getState().client ?? target.client;
   const batch = (ids: string[]): BatchActionTarget => ({ emailIds: ids, client: target.client, accountId: target.accountId });
@@ -136,16 +153,32 @@ export async function executePlan(target: QuickRuleTarget, plan: RetroPlan): Pro
   for (const step of plan.steps) {
     switch (step.kind) {
       case 'mark_read':
-        await store().batchMarkAsRead(viewClient, true, batch(step.ids));
+        if (!(await store().batchMarkAsRead(viewClient, true, batch(step.ids)))) {
+          check();
+          return false;
+        }
         check();
         break;
       case 'keyword': {
-        await target.client.batchUpdateKeywords(step.ids, { [keywordPointer(step.keyword)]: true }, target.accountId);
-        const listed = new Map(store().emails.map(e => [e.id, e]));
-        for (const id of step.ids) {
-          const email = listed.get(id);
-          if (email) store().setEmailKeywordsLocal(id, { ...email.keywords, [step.keyword]: true });
+        // A direct server write, so it asks plugins itself like the store's
+        // keyword actions do.
+        const change = { emailIds: step.ids, added: [step.keyword], removed: [] };
+        if (emailHooks.onBeforeEmailKeywordChange.size > 0
+          && !(await emailHooks.onBeforeEmailKeywordChange.intercept(change))) {
+          return false;
         }
+        await target.client.batchUpdateKeywords(step.ids, { [keywordPointer(step.keyword)]: true }, target.accountId);
+        // The rows of the rule's account in the list on screen, each by its
+        // own key: a row of another account or login with one of the ids is
+        // another message and keeps its keywords.
+        const ids = new Set(step.ids);
+        for (const row of store().emails) {
+          if (!ids.has(row.id)) continue;
+          const where = resolveEmailBlobContext(row, viewClient);
+          if (where.client !== target.client || (where.accountId ?? target.client.getAccountId()) !== target.accountId) continue;
+          store().setEmailKeywordsLocal(row.id, { ...row.keywords, [step.keyword]: true }, emailKeyFor(row));
+        }
+        void emailHooks.onEmailKeywordChange.emit(change);
         break;
       }
       case 'copy':
@@ -154,21 +187,28 @@ export async function executePlan(target: QuickRuleTarget, plan: RetroPlan): Pro
         );
         break;
       case 'move':
-        await store().batchMoveToMailbox(viewClient, step.mailboxId, batch(step.ids));
+        if (!(await store().batchMoveToMailbox(viewClient, step.mailboxId, batch(step.ids)))) {
+          check();
+          return false;
+        }
         check();
         break;
     }
   }
+  return true;
 }
 
-/** Run `rule` over the mail already in the folder; returns how many messages changed. */
+/**
+ * Run `rule` over the mail already in the folder; returns how many messages
+ * changed, or null when a plugin stopped it.
+ */
 export async function applyRuleToExisting(
   target: QuickRuleTarget,
   rule: FilterRule,
   sourceMailboxId: string | null,
-): Promise<number> {
+): Promise<number | null> {
   const plan = await planOnServer(target, rule, sourceMailboxId);
-  await executePlan(target, plan);
+  if (!(await executePlan(target, plan))) return null;
   return plan.ids.length;
 }
 
@@ -180,10 +220,90 @@ async function applyAndReport(
 ): Promise<void> {
   try {
     const count = await applyRuleToExisting(target, rule, sourceMailboxId);
-    toast.success(text.notifications('rule_applied', { count }));
+    if (count !== null) toast.success(text.notifications('rule_applied', { count }));
   } catch (error) {
     toast.error(text.notifications('rule_apply_failed'), error instanceof Error ? error.message : undefined);
   }
+}
+
+/**
+ * Run a saved rule over the mail already in a folder, from the folder's
+ * context menu, the way "Apply to" in the rule dialog does (rule-scope.ts).
+ * A progress toast stays up while the server is asked which messages match
+ * and the changes are made; a rule that discards asks before it moves
+ * anything to Trash.
+ */
+export async function runRuleOnFolder(
+  target: QuickRuleTarget,
+  rule: FilterRule,
+  mailboxId: string,
+  folderName: string,
+  text: QuickRuleText,
+): Promise<void> {
+  const running = text.menu('rules.running', { name: rule.name, folder: folderName });
+  let progressId = toast.progress(running, { progress: null });
+  try {
+    const plan = await planRuleForScope(target, rule, 'folder', mailboxId);
+    const trashed = trashedBy(plan, target.mailboxes);
+    if (trashed > 0) {
+      toast.dismiss(progressId);
+      if (!(await useQuickRuleStore.getState().askTrash(trashed))) return;
+      progressId = toast.progress(running, { progress: null });
+    }
+    const done = await executePlan(target, plan);
+    toast.dismiss(progressId);
+    if (done) toast.success(text.notifications('rule_applied', { count: plan.ids.length }), { message: rule.name });
+  } catch (error) {
+    toast.dismiss(progressId);
+    toast.error(text.notifications('rule_apply_failed'), error instanceof Error ? error.message : undefined);
+  }
+}
+
+/**
+ * Open an existing editable rule with the selected sender(s) already added.
+ * The rule is re-read from the server at selection time; nothing is saved
+ * until the user confirms in the normal rule editor.
+ */
+export async function openRuleWithSenders(
+  target: QuickRuleTarget,
+  ruleId: string,
+  senders: RuleSender[],
+  sourceMailboxId: string | null,
+  text: QuickRuleText,
+): Promise<void> {
+  let filters: Awaited<ReturnType<typeof readAccountFilters>>;
+  try {
+    filters = await readAccountFilters(target.client, target.sieveAccountId);
+  } catch (error) {
+    toast.error(text.menu('rules.load_failed'), error instanceof Error ? error.message : undefined);
+    return;
+  }
+  if (filters.parsed.isOpaque) {
+    reportWriteError(new OpaqueFiltersError(), target, text);
+    return;
+  }
+  const current = filters.parsed.rules.find(rule => rule.id === ruleId);
+  if (!current || !isBulwarkRule(current)) {
+    toast.error(text.menu('rules.load_failed'));
+    return;
+  }
+  // Changed since the menu listed it.
+  if (!takesSenders(current)) {
+    toast.info(text.menu('rules.no_rule_fits'));
+    return;
+  }
+  const result = addSendersToRule(current, senders);
+  if (result.added.length === 0) {
+    toast.info(text.menu('rules.sender_already_present'));
+    return;
+  }
+  useQuickRuleStore.getState().openEditor({
+    mode: 'edit',
+    target,
+    rule: result.rule,
+    suggestions: [],
+    sourceMailboxId,
+  });
 }
 
 /**
@@ -299,7 +419,7 @@ export async function runPresetRule(params: {
 export async function saveEditorRule(
   editor: QuickRuleEditor,
   rule: FilterRule,
-  applyToExisting: boolean,
+  applyToExisting: boolean | ApplyScope,
   text: QuickRuleText,
 ): Promise<void> {
   const { target, sourceMailboxId } = editor;
@@ -321,9 +441,11 @@ export async function saveEditorRule(
   }
 
   let applied: number | null = null;
-  if (applyToExisting) {
+  if (applyToExisting && applyToExisting !== 'new') {
     try {
-      applied = await applyRuleToExisting(target, rule, sourceMailboxId);
+      applied = typeof applyToExisting === 'string'
+        ? await applyRuleToScope(target, rule, applyToExisting, sourceMailboxId)
+        : await applyRuleToExisting(target, rule, sourceMailboxId);
     } catch (error) {
       toast.error(text.notifications('rule_apply_failed'), error instanceof Error ? error.message : undefined);
     }
@@ -345,11 +467,12 @@ export async function createFolderAndRunPreset(
   const { target } = request;
   let created;
   try {
-    created = await target.client.createMailbox(name.trim());
+    created = await createMailboxWithHooks(target.client, name.trim());
   } catch (error) {
     toast.error(text.notifications('rule_folder_failed'), error instanceof Error ? error.message : undefined);
     return;
   }
+  if (!created) return; // a plugin refused the folder and said why
   // The sidebar of the account on screen; other accounts follow their push.
   const email = useEmailStore.getState();
   if (useAuthStore.getState().client === target.client && !email.viewingAccountId) {

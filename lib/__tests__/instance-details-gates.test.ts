@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 // Endpoints answering anyone used to hand out what fingerprints an instance:
@@ -10,6 +10,7 @@ import { NextRequest } from 'next/server';
 const gate = vi.hoisted(() => ({ signedIn: false }));
 vi.mock('@/lib/auth/instance-details', () => ({
   canSeeInstanceDetails: async () => gate.signedIn,
+  signedInIdentity: async () => null,
 }));
 
 const config = vi.hoisted(() => ({ values: {} as Record<string, unknown> }));
@@ -25,12 +26,16 @@ const POLICY = {
   pushRelayUrl: 'https://relay.corp.example',
   pushRelayUrlLocked: true,
   defaultSidebarApps: [{ id: 'wiki', name: 'Wiki', url: 'https://wiki.corp.example' }],
+  directorySameDomainOnly: true,
+  directoryHiddenLocalparts: ['spamtrap'],
 };
 vi.mock('@/lib/admin/config-manager', () => ({
   configManager: {
     ensureLoaded: async () => {},
     get: (key: string, fallback: unknown) => (key in config.values ? config.values[key] : fallback),
     getPolicy: () => POLICY,
+    getPolicyVersion: () => 'v1',
+    getPolicyWithVersion() { return { policy: this.getPolicy(), version: 'v1' }; },
   },
 }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() } }));
@@ -46,9 +51,10 @@ vi.mock('@/lib/version-check', () => ({
   loadState: async () => ({ status: STATUS, lastCheckedAt: null, lastSuccessAt: null }),
   freshStatus: (state: { status: unknown }) => state.status,
 }));
+const themeRegistry = vi.hoisted(() => ({ themes: [] as Record<string, unknown>[] }));
 vi.mock('@/lib/admin/plugin-registry', () => ({
   getPluginRegistry: async () => ({ plugins: [] }),
-  getThemeRegistry: async () => ({ themes: [] }),
+  getThemeRegistry: async () => themeRegistry,
 }));
 vi.mock('@/lib/admin/plugin-dev', () => ({ listDevPlugins: async () => [] }));
 
@@ -56,12 +62,18 @@ import { GET as health } from '@/app/api/health/route';
 import { GET as updateStatus } from '@/app/api/system/update-status/route';
 import { GET as plugins } from '@/app/api/plugins/route';
 import { GET as policy } from '@/app/api/admin/policy/route';
+import { GET as connectorCapabilities } from '@/app/api/connector/capabilities/route';
 
 const req = (path: string) => new NextRequest(`https://mail.example${path}`);
 
 beforeEach(() => {
   gate.signedIn = false;
   config.values = {};
+  themeRegistry.themes = [];
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('endpoints for visitors who are not signed in', () => {
@@ -87,6 +99,17 @@ describe('endpoints for visitors who are not signed in', () => {
     expect((await (await updateStatus(req('/api/system/update-status'))).json()).status).toEqual(STATUS);
   });
 
+  it('the connector probe follows loginShowVersion and still lists its targets', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_VERSION', '1.9.0');
+    expect((await (await connectorCapabilities()).json()).version).toBe('1.9.0');
+
+    config.values.loginShowVersion = false;
+    const hidden = await (await connectorCapabilities()).json();
+    expect(hidden.version).toBeNull();
+    expect(hidden.product).toBe('bulwark-webmail');
+    expect(hidden.targets.length).toBeGreaterThan(0);
+  });
+
   it('the plugin list needs a session', async () => {
     expect((await plugins(req('/api/plugins'))).status).toBe(401);
     gate.signedIn = true;
@@ -100,11 +123,25 @@ describe('endpoints for visitors who are not signed in', () => {
     expect(body.themePolicy).toEqual(POLICY.themePolicy);
     expect(body).toMatchObject({
       forceEnabledPlugins: [], approvedPlugins: [], pushRelays: [], pushRelayUrl: '', defaultSidebarApps: [],
+      directorySameDomainOnly: false, directoryHiddenLocalparts: [],
     });
 
     gate.signedIn = true;
     const full = await policy(req('/api/admin/policy'));
     expect(full.headers.get('x-bulwark-policy-scope')).toBeNull();
-    expect(await full.json()).toEqual(POLICY);
+    expect(await full.json()).toEqual({ ...POLICY, scopes: [] });
+  });
+
+  it('the policy names the theme switched on for everyone, for the sign-in page (#1846)', async () => {
+    themeRegistry.themes = [
+      { id: 'brand', name: 'Brand', version: '1.0.0', author: 'IT', description: '', variants: ['light'], enabled: true, forceEnabled: true, contentHash: 'h' },
+      { id: 'other', name: 'Other', version: '1.0.0', author: 'IT', description: '', variants: ['light'], enabled: true },
+    ];
+    const body = await (await policy(req('/api/admin/policy'))).json();
+    expect(body.signInTheme).toMatchObject({ id: 'brand', forceEnabled: true, contentHash: 'h' });
+    expect(JSON.stringify(body)).not.toContain('Other');
+
+    gate.signedIn = true;
+    expect(await (await policy(req('/api/admin/policy'))).json()).not.toHaveProperty('signInTheme');
   });
 });

@@ -1,22 +1,34 @@
 "use client";
 
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Paperclip, Download } from "@/components/icons";
-import { emailIframeCsp, sanitizeEmailBodyForIframe } from "@/lib/email-sanitization";
-import { getEffectiveTimeZone } from "@/lib/timezone";
-import { useSettingsStore } from "@/stores/settings-store";
+import { saveBlobAs } from "@/lib/download-guard";
+import { emailIframeCsp, sanitizeEmailBodyForIframe, sanitizeEmailHtml } from "@/lib/email-sanitization";
+import { turnOffLinks, type LinksOffText } from "@/lib/phishing-links";
+import { formatDateTime } from "@/lib/utils";
+import { stripBidiControls } from "@/lib/bidi";
+import { isFilePreviewable } from "@/lib/file-preview";
+import { useSettingsStore, type TimeFormat } from "@/stores/settings-store";
+import type { MessagePrintFields } from "@/components/email/message-print";
+import { useRemoteContentHeldBackAnywhere } from "@/hooks/use-third-party-mode";
+import { useRemoteContentProxyBase } from "@/hooks/use-remote-content-proxy";
+import { ROW_ITEM_ATTR, ROW_MORE_ATTR, useFirstRowLimit } from "@/hooks/use-first-row-limit";
 
 // A parsed message/rfc822 (.eml), as produced by postal-mime. Only the fields
-// this preview renders are typed.
+// this preview renders or prints are typed.
 export type ParsedEml = {
   subject?: string;
   from?: { name?: string; address?: string };
   to?: Array<{ name?: string; address?: string }>;
+  cc?: Array<{ name?: string; address?: string }>;
   date?: string;
   html?: string;
   text?: string;
-  attachments?: Array<{ filename?: string; mimeType?: string; content?: ArrayBuffer | Uint8Array }>;
+  attachments?: Array<EmlAttachment>;
 };
+
+export type EmlAttachment = { filename?: string; mimeType?: string; content?: ArrayBuffer | Uint8Array };
 
 function formatAddress(a?: { name?: string; address?: string }): string {
   if (!a) return "";
@@ -39,35 +51,63 @@ function escapeHtml(s: string): string {
 // scripts, no same-origin), so a script-bearing .eml can never execute in our
 // origin. Remote content is blocked unless the user allows it everywhere:
 // there is no per-message "load" here. Parsing happens in the caller
-// (FilePreviewModal); this is pure presentation.
-export function EmlPreview({ message }: { message: ParsedEml }) {
+// (FilePreviewModal); this is pure presentation. An attachment the preview
+// can show - often another message: a certified-mail (PEC) envelope wraps the
+// original, and a forwarded PEC wraps that envelope - opens through
+// onOpenAttachment, with download beside it.
+export function EmlPreview({ message, onOpenAttachment, linksOff, downloadsOff = false }: {
+  message: ParsedEml;
+  onOpenAttachment?: (attachment: EmlAttachment) => void;
+  /** Attached to a message reported as phishing: links are off. */
+  linksOff?: boolean;
+  /** A device policy turned downloads off: attachments only preview. */
+  downloadsOff?: boolean;
+}) {
   const t = useTranslations("email_viewer");
-  const blockRemote = useSettingsStore((state) => state.externalContentPolicy) !== "allow";
+  const tPhishing = useTranslations("phishing_report");
+  // Always blocked with no third-party traffic (#903), while an
+  // organisation locks "block" in any signed-in account (the attachment's
+  // account isn't known here), and until the policy is known.
+  const remoteBlockedByOrg = useRemoteContentHeldBackAnywhere();
+  // The fully locked frame has no origin of its own, so it can't load
+  // through this server: with remote content proxied (#1021) it stays off
+  // here rather than coming from the sender.
+  const remoteProxied = useRemoteContentProxyBase() !== null;
+  const blockRemote = useSettingsStore((state) => state.externalContentPolicy) !== "allow" || remoteBlockedByOrg || remoteProxied;
+  const tFiles = useTranslations("files");
+  const timeFormat = useSettingsStore((state) => state.timeFormat);
 
   // dir="auto" on a wrapper we control lets the first strong character pick
   // the direction, matching the main viewer.
   const body = message.html
-    ? `<div dir="auto">${sanitizeEmailBodyForIframe(message.html, blockRemote).html}</div>`
+    ? `<div dir="auto">${linksOff
+      ? turnOffLinks(sanitizeEmailBodyForIframe(message.html, blockRemote).html, { title: tPhishing("link_off"), note: tPhishing("link_off_note") })
+      : sanitizeEmailBodyForIframe(message.html, blockRemote).html}</div>`
     : message.text
-      ? `<pre dir="auto" style="white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace;margin:0;padding:8px">${escapeHtml(message.text)}</pre>`
+      ? `<div dir="auto" style="white-space:pre-wrap;word-break:break-word;margin:0;padding:8px">${escapeHtml(message.text)}</div>`
       : "";
+  // The reader's font (.email-content), for a plain-text body and as the
+  // default under an HTML one.
+  const bodyStyle = `<style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-size:0.9375rem;line-height:1.6;color:#1a1a1a}</style>`;
   // The strict CSP is the network backstop for whatever the DOM walk misses.
   const bodyDoc = body
-    ? `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${emailIframeCsp(blockRemote)}"><meta name="referrer" content="no-referrer"></head><body>${body}</body></html>`
+    ? `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${emailIframeCsp(blockRemote)}"><meta name="referrer" content="no-referrer">${bodyStyle}</head><body>${body}</body></html>`
     : "";
 
-  const downloadAttachment = (att: NonNullable<ParsedEml["attachments"]>[number]) => {
+  // Every part is listed: this preview can't show cid: images in the body.
+  const attachments = message.attachments ?? [];
+  const [expanded, setExpanded] = useState(false);
+  const row = useFirstRowLimit(attachments.length, !expanded);
+  const limit = expanded ? null : row.limit;
+  const shown = limit === null ? attachments : attachments.slice(0, limit);
+  const hidden = limit === null ? [] : attachments.slice(limit);
+  const rowItem = { [ROW_ITEM_ATTR]: "" };
+
+  const downloadAttachment = (att: EmlAttachment) => {
     if (!att.content) return;
     // content is a real ArrayBuffer/Uint8Array at runtime; cast for the strict
     // BlobPart lib type (Uint8Array<ArrayBufferLike> vs ArrayBuffer).
-    const url = URL.createObjectURL(new Blob([att.content as BlobPart], { type: att.mimeType || "application/octet-stream" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = att.filename || "attachment";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    saveBlobAs(new Blob([att.content as BlobPart], { type: att.mimeType || "application/octet-stream" }), att.filename || "attachment", { kind: "attachment" });
   };
 
   return (
@@ -84,9 +124,89 @@ export function EmlPreview({ message }: { message: ParsedEml }) {
           <div><span className="font-medium text-foreground">{t("to")}: </span><bdi>{message.to.map(formatAddress).join(", ")}</bdi></div>
         )}
         {message.date && (
-          <div><span className="font-medium text-foreground">{t("date")}: </span>{new Date(message.date).toLocaleString(undefined, { timeZone: getEffectiveTimeZone() })}</div>
+          <div><span className="font-medium text-foreground">{t("date")}: </span>{formatDateTime(message.date, timeFormat, { weekday: "short", year: "numeric", month: "short", day: "numeric" })}</div>
         )}
       </div>
+      {/* The message's own attachments, right under its header and above
+          the body, on one line; the rest behind "Show N more". */}
+      {attachments.length > 0 && (
+        <div className="border-b border-border py-3" data-eml-attachments="">
+          <div className="text-xs font-medium text-muted-foreground mb-2">{t("attachments")}</div>
+          <div ref={row.ref} className="flex flex-wrap items-center gap-2">
+            {shown.map((att, i) => {
+              const name = att.filename ? stripBidiControls(att.filename) : "attachment";
+              const opens = !!onOpenAttachment && !!att.content && isFilePreviewable(att.filename, att.mimeType);
+              if (!opens && downloadsOff) {
+                return (
+                  <span key={i} {...rowItem} className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm bg-muted text-muted-foreground">
+                    <Paperclip className="w-3 h-3 flex-shrink-0" />
+                    <span className="max-w-[200px] truncate">{name}</span>
+                  </span>
+                );
+              }
+              if (!opens) {
+                return (
+                  <button
+                    key={i}
+                    {...rowItem}
+                    type="button"
+                    onClick={() => downloadAttachment(att)}
+                    title={t("download")}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm bg-muted text-foreground hover:bg-muted/70"
+                  >
+                    <Paperclip className="w-3 h-3 flex-shrink-0" />
+                    <span className="max-w-[200px] truncate">{name}</span>
+                    <Download className="w-3 h-3 flex-shrink-0 text-muted-foreground" />
+                  </button>
+                );
+              }
+              return (
+                <div key={i} {...rowItem} className="flex items-center rounded-md text-sm bg-muted text-foreground">
+                  <button
+                    type="button"
+                    onClick={() => onOpenAttachment(att)}
+                    title={tFiles("preview")}
+                    className="flex items-center gap-2 ps-3 pe-2 py-1.5 rounded-s-md hover:bg-muted/70"
+                  >
+                    <Paperclip className="w-3 h-3 flex-shrink-0" />
+                    <span className="max-w-[200px] truncate">{name}</span>
+                  </button>
+                  {!downloadsOff && (
+                  <button
+                    type="button"
+                    onClick={() => downloadAttachment(att)}
+                    title={t("download")}
+                    aria-label={`${t("download")} ${name}`}
+                    className="ps-1 pe-3 py-1.5 rounded-e-md hover:bg-muted/70"
+                  >
+                    <Download className="w-3 h-3 text-muted-foreground" />
+                  </button>
+                  )}
+                </div>
+              );
+            })}
+            {hidden.length > 0 && (
+              <button
+                type="button"
+                {...{ [ROW_MORE_ATTR]: "" }}
+                onClick={() => setExpanded(true)}
+                className="px-3 py-1.5 rounded-md text-sm text-primary hover:bg-muted"
+              >
+                {t("attachments_show_more", { count: hidden.length })}
+              </button>
+            )}
+            {expanded && (
+              <button
+                type="button"
+                onClick={() => setExpanded(false)}
+                className="px-3 py-1.5 rounded-md text-sm text-primary hover:bg-muted"
+              >
+                {t("attachments_show_fewer")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {bodyDoc && (
         <iframe
           title={message.subject || "email"}
@@ -95,26 +215,37 @@ export function EmlPreview({ message }: { message: ParsedEml }) {
           className="w-full min-h-[55vh] mt-3 rounded bg-white"
         />
       )}
-      {message.attachments && message.attachments.length > 0 && (
-        <div className="mt-4 border-t border-border pt-3">
-          <div className="text-xs font-medium text-muted-foreground mb-2">{t("attachments")}</div>
-          <div className="flex flex-wrap gap-2">
-            {message.attachments.map((att, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => downloadAttachment(att)}
-                title={t("download")}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm bg-muted text-foreground hover:bg-muted/70"
-              >
-                <Paperclip className="w-3 h-3 flex-shrink-0" />
-                <span className="max-w-[200px] truncate">{att.filename || "attachment"}</span>
-                <Download className="w-3 h-3 flex-shrink-0 text-muted-foreground" />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
+}
+
+/**
+ * An attached message as it prints (printMessageInWindow): the header the
+ * preview shows, Cc when there is one, the attachments' names, and the body
+ * re-sanitized for a printout without iframe isolation, like the reader's
+ * (message-print-fields.ts). Text fields are unescaped.
+ */
+export function emlPrintFields(message: ParsedEml, options: {
+  /** What the preview's header calls a message without a subject. */
+  fallbackSubject: string;
+  unknownSender: string;
+  timeFormat: TimeFormat;
+  /** Attached to a message reported as phishing: its links are off. */
+  linksOff?: LinksOffText;
+}): MessagePrintFields {
+  const html = message.html ? sanitizeEmailHtml(message.html) : null;
+  const plain = html === null;
+  const bodyHtml = html !== null
+    ? (options.linksOff ? turnOffLinks(html, options.linksOff) : html)
+    : escapeHtml(message.text ?? "");
+  return {
+    subject: message.subject?.trim() || options.fallbackSubject,
+    sender: formatAddress(message.from) || options.unknownSender,
+    to: (message.to ?? []).map(formatAddress).filter(Boolean).join(", "),
+    cc: (message.cc ?? []).map(formatAddress).filter(Boolean).join(", "),
+    date: message.date ? formatDateTime(message.date, options.timeFormat, { weekday: "short", year: "numeric", month: "short", day: "numeric" }) : "",
+    attachments: (message.attachments ?? []).map((att) => (att.filename ? stripBidiControls(att.filename) : "attachment")).join(", "),
+    bodyHtml,
+    plain,
+  };
 }

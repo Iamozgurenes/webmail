@@ -8,11 +8,24 @@ describe('applyLiteConfig (config.json for the static build)', () => {
     expect(config.appName).toBe('Webmail');
     expect(config.jmapServerUrl).toBe('');
     expect(config.rememberMeEnabled).toBe(true);
+    expect(config.loginShowRememberMe).toBe(false);
     expect(config.loginShowTotp).toBe(true);
     expect(config.faviconUrl).toBe('/branding/Bulwark_Favicon.svg');
     expect(config.loginLogoLightUrl).toBe('/branding/Bulwark_Logo_Color.svg');
     expect(config.jmapServers).toEqual([]);
     expect(config.demoMode).toBe(false);
+    expect(config.oauthRevokeOnSignOut).toBe(true);
+  });
+
+  it('reads the trusted mail servers as a list or a comma-separated string', () => {
+    expect(applyLiteConfig({}).trustedAuthservIds).toEqual([]);
+    expect(applyLiteConfig({ trustedAuthservIds: 'MX.Google.com, gw.example.com' }).trustedAuthservIds).toEqual(['mx.google.com', 'gw.example.com']);
+    expect(applyLiteConfig({ trustedAuthservIds: ['mx.google.com', '*.example.com', 3] }).trustedAuthservIds).toEqual(['mx.google.com']);
+  });
+
+  it('lets config.json keep refresh tokens valid on sign-out (#1388)', () => {
+    expect(applyLiteConfig({ oauthRevokeOnSignOut: false }).oauthRevokeOnSignOut).toBe(false);
+    expect(applyLiteConfig({ oauthRevokeOnSignOut: 'no' }).oauthRevokeOnSignOut).toBe(true);
   });
 
   it('allows a custom endpoint by default only when no server is configured', () => {
@@ -70,6 +83,40 @@ describe('applyLiteConfig (config.json for the static build)', () => {
     expect(applyLiteConfig({ sourceCodeUrl: 'javascript:alert(1)' }).sourceCodeUrl).toBe('');
   });
 
+  it('keeps an account page link as an http(s) URL or a path on this host (#1570)', () => {
+    expect(applyLiteConfig({}).accountManagementUrl).toBe('');
+    expect(applyLiteConfig({ accountManagementUrl: '/account/' }).accountManagementUrl).toBe('/account/');
+    expect(applyLiteConfig({ accountManagementUrl: 'https://mail.example.com/account/' }).accountManagementUrl)
+      .toBe('https://mail.example.com/account/');
+    for (const value of ['javascript:alert(1)', '//evil.example/account', '/\\evil.example', 'account/', 42]) {
+      expect(applyLiteConfig({ accountManagementUrl: value }).accountManagementUrl).toBe('');
+    }
+    expect(applyLiteConfig({ accountManagementLabel: 'Security' }).accountManagementLabel).toBe('Security');
+  });
+
+  it('keeps a forgot password link only as an http(s) URL', () => {
+    expect(applyLiteConfig({}).loginForgotPasswordUrl).toBe('');
+    expect(applyLiteConfig({ loginForgotPasswordUrl: 'https://account.acme.example/forgot' }).loginForgotPasswordUrl)
+      .toBe('https://account.acme.example/forgot');
+    for (const value of ['javascript:alert(1)', '/forgot', 'account.acme.example/forgot', 42]) {
+      expect(applyLiteConfig({ loginForgotPasswordUrl: value }).loginForgotPasswordUrl).toBe('');
+    }
+  });
+
+  it('reads the accessibility and help links and drops other schemes', () => {
+    const config = applyLiteConfig({
+      accessibilityStatementUrl: 'https://acme.example/accessibility',
+      accessibilityFeedbackUrl: 'barriers@acme.example',
+      helpUrl: 'javascript:alert(1)',
+      easyReadUrl: 'https://acme.example/leichte-sprache',
+    });
+    expect(config.accessibilityStatementUrl).toBe('https://acme.example/accessibility');
+    expect(config.accessibilityFeedbackUrl).toBe('mailto:barriers@acme.example');
+    expect(config.helpUrl).toBe('');
+    expect(config.easyReadUrl).toBe('https://acme.example/leichte-sprache');
+    expect(config.signLanguageUrl).toBe('');
+  });
+
   it('keeps deployer-facing branding and login toggles', () => {
     const config = applyLiteConfig({
       appName: 'Acme Mail',
@@ -103,13 +150,14 @@ describe('applyLitePolicy (policy.json for the static build)', () => {
 
   it('honours deployer gates and restrictions but never re-enables plugins', () => {
     const policy = applyLitePolicy({
-      features: { pluginsEnabled: true, sidebarAppsEnabled: true, calendarEnabled: false },
+      features: { pluginsEnabled: true, sidebarAppsEnabled: true, calendarEnabled: false, accountArchiveEnabled: true },
       restrictions: { theme: { locked: true, value: 'dark' } },
       forceEnabledPlugins: ['evil'],
       defaultSidebarApps: [{ id: 'x' }],
     });
     expect(policy.features.pluginsEnabled).toBe(false);
     expect(policy.features.sidebarAppsEnabled).toBe(false);
+    expect(policy.features.accountArchiveEnabled).toBe(false);
     expect(policy.features.calendarEnabled).toBe(false);
     expect(policy.restrictions.theme).toEqual({ locked: true, value: 'dark' });
     expect(policy.forceEnabledPlugins).toEqual([]);

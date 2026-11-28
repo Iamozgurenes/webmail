@@ -3,15 +3,36 @@ import { configManager } from '@/lib/admin/config-manager';
 import { requireAdminAuth, getClientIP } from '@/lib/admin/session';
 import { auditLog } from '@/lib/admin/audit';
 import { CONFIG_ENV_MAP, SENSITIVE_CONFIG_KEYS } from '@/lib/admin/types';
-import { parseJmapServers } from '@/lib/admin/jmap-servers';
+import { parseJmapServers, redactJmapServersForAdmin, withStoredClientSecrets } from '@/lib/admin/jmap-servers';
 import { parseDomainBranding } from '@/lib/admin/domain-branding';
+import { ADMIN_ACCOUNTS_INVALID_MESSAGE, configuredServerUrls, sanitizeAdminAccounts } from '@/lib/admin/admin-accounts';
 import { initAdminPassword, isAdminEnabled } from '@/lib/admin/password';
 import { logger } from '@/lib/logger';
+import { hasSessionSecret } from '@/lib/auth/session-secret';
+import { configReadOnlyResponse } from '@/lib/admin/config-read-only-response';
+import { checkExtensionDirectoryUrl } from '@/lib/admin/directory-url';
+import { parseNoThirdPartyEnv } from '@/lib/third-party-mode';
+import { invalidTrustedAuthservIds } from '@/lib/trusted-authserv';
 
 // Strings that count as "no real secret configured" - used so the dashboard
 // can warn about a placeholder session secret without us ever returning the
 // raw value to the client.
 const SENSITIVE_PLACEHOLDERS = new Set(['your-secret-key-here']);
+
+/** A key of the settings map itself, never one it inherits (`constructor`, `__proto__`). */
+function isConfigKey(key: string): boolean {
+  return Object.hasOwn(CONFIG_ENV_MAP, key);
+}
+
+/**
+ * The session secret is the key behind every session cookie and the
+ * synced-settings encryption. The dashboard hides its value for a reason;
+ * letting an admin session replace it with a value of its choosing would
+ * hand that session the key, and removing it would sign everyone out and
+ * orphan everything sealed with it. Only the setup wizard writes it, before
+ * any session exists.
+ */
+const SESSION_SECRET_REFUSED = 'sessionSecret cannot be changed from the dashboard. Set SESSION_SECRET in the environment instead.';
 
 /**
  * GET /api/admin/config - Get full config with sources (admin-protected)
@@ -35,8 +56,13 @@ export async function GET(request: NextRequest) {
       if (SENSITIVE_CONFIG_KEYS.has(key)) {
         const v = entry.value;
         const hasValue =
-          typeof v === 'string' && v.length > 0 && !SENSITIVE_PLACEHOLDERS.has(v);
+          (typeof v === 'string' && v.length > 0 && !SENSITIVE_PLACEHOLDERS.has(v)) ||
+          // Nothing configured, but the secret generated on first start is there.
+          (key === 'sessionSecret' && entry.source === 'default' && hasSessionSecret());
         safe[key] = { source: entry.source, hasValue };
+      } else if (key === 'jmapServers') {
+        // Per-server OAuth client secrets are secrets like the global one.
+        safe[key] = { source: entry.source, value: redactJmapServersForAdmin(parseJmapServers(entry.value)) };
       } else {
         safe[key] = entry;
       }
@@ -67,10 +93,43 @@ export async function PATCH(request: NextRequest) {
     }
 
     // Validate keys
-    const validKeys = Object.keys(CONFIG_ENV_MAP);
-    const invalidKeys = Object.keys(updates).filter(k => !validKeys.includes(k));
+    const invalidKeys = Object.keys(updates).filter(k => !isConfigKey(k));
     if (invalidKeys.length > 0) {
       return NextResponse.json({ error: `Unknown config keys: ${invalidKeys.join(', ')}` }, { status: 400 });
+    }
+
+    if (Object.hasOwn(updates, 'sessionSecret')) {
+      return NextResponse.json({ error: SESSION_SECRET_REFUSED }, { status: 400 });
+    }
+
+    // The directory is fetched server-side on the admin's behalf and its JSON
+    // handed back, so it must not name an internal host (lib/admin/directory-url.ts).
+    if ('extensionDirectoryUrl' in updates) {
+      const problem = await checkExtensionDirectoryUrl(updates.extensionDirectoryUrl);
+      if (problem) return NextResponse.json({ error: problem }, { status: 400 });
+    }
+
+    // The no-third-party switch is fail-closed: an "on" from the environment
+    // can't be undone from the panel (lib/admin/third-party-mode.ts).
+    if ('noThirdPartyTraffic' in updates) {
+      if (typeof updates.noThirdPartyTraffic !== 'boolean') {
+        return NextResponse.json({ error: 'noThirdPartyTraffic must be true or false' }, { status: 400 });
+      }
+      if (!updates.noThirdPartyTraffic && parseNoThirdPartyEnv(process.env.NO_THIRD_PARTY_TRAFFIC)) {
+        return NextResponse.json({ error: 'NO_THIRD_PARTY_TRAFFIC is set in the environment; change it there.' }, { status: 409 });
+      }
+    }
+
+    // Trusted mail servers are matched exactly: an entry that isn't a
+    // hostname (a wildcard, a typo with a space) would trust nothing.
+    if ('trustedAuthservIds' in updates) {
+      if (typeof updates.trustedAuthservIds !== 'string') {
+        return NextResponse.json({ error: 'trustedAuthservIds must be a comma-separated list of hostnames' }, { status: 400 });
+      }
+      const invalid = invalidTrustedAuthservIds(updates.trustedAuthservIds);
+      if (invalid.length > 0) {
+        return NextResponse.json({ error: `Not a hostname: ${invalid.join(', ')}. List full hostnames, no wildcards.` }, { status: 400 });
+      }
     }
 
     // Enum keys only accept their declared values; a stray string would
@@ -82,6 +141,20 @@ export async function PATCH(request: NextRequest) {
           error: `${key} must be one of: ${mapping.enumValues.join(', ')}`,
         }, { status: 400 });
       }
+    }
+
+    // Bulwark's server sends JMAP requests there (#1294): an http(s) URL or nothing.
+    if ('jmapInternalServerUrl' in updates) {
+      const value = updates.jmapInternalServerUrl;
+      let ok = value === '' || value === null;
+      if (typeof value === 'string' && value.trim()) {
+        try {
+          ok = ['http:', 'https:'].includes(new URL(value.trim()).protocol);
+        } catch {
+          ok = false;
+        }
+      }
+      if (!ok) return NextResponse.json({ error: 'jmapInternalServerUrl must be an http(s) URL' }, { status: 400 });
     }
 
     // Turning off Stalwart admin auto-login without a Bulwark admin password
@@ -97,19 +170,43 @@ export async function PATCH(request: NextRequest) {
 
     // Normalize jmapServers: pass through the parser so invalid entries are
     // rejected (bad ids, duplicate ids, non-HTTP URLs) before they're persisted.
+    let jmapServers: unknown[] | null = null;
     if ('jmapServers' in updates) {
       const incoming = updates.jmapServers;
       if (incoming != null && !Array.isArray(incoming)) {
         return NextResponse.json({ error: 'jmapServers must be an array' }, { status: 400 });
       }
-      const sanitized = parseJmapServers(incoming);
+      // The dashboard never sees the stored client secrets (GET redacts
+      // them), so an entry that omits one keeps it.
+      const sanitized = parseJmapServers(
+        withStoredClientSecrets(incoming, parseJmapServers(configManager.get<unknown>('jmapServers', []))),
+      );
       const incomingCount = Array.isArray(incoming) ? incoming.length : 0;
       if (sanitized.length !== incomingCount) {
         return NextResponse.json({
           error: 'One or more jmapServers entries are invalid (each needs a unique id, label, and HTTP(S) url).',
         }, { status: 400 });
       }
+      // Saved on its own below, with the secrets of the stored list.
+      jmapServers = Array.isArray(incoming) ? incoming : [];
       updates.jmapServers = sanitized;
+    }
+
+    // Admin accounts are each tied to a configured mail server: the ones in
+    // this request if it changes them, the stored ones otherwise.
+    if ('adminAccounts' in updates) {
+      if (!Array.isArray(updates.adminAccounts)) {
+        return NextResponse.json({ error: 'adminAccounts must be an array' }, { status: 400 });
+      }
+      const serverUrls = configuredServerUrls(
+        'jmapServerUrl' in updates ? updates.jmapServerUrl : configManager.get<unknown>('jmapServerUrl', ''),
+        'jmapServers' in updates ? updates.jmapServers : configManager.get<unknown>('jmapServers', []),
+      );
+      const sanitized = sanitizeAdminAccounts(updates.adminAccounts, serverUrls);
+      if (!sanitized) {
+        return NextResponse.json({ error: ADMIN_ACCOUNTS_INVALID_MESSAGE }, { status: 400 });
+      }
+      updates.adminAccounts = sanitized;
     }
 
     // Normalize domainBranding: drop entries with an invalid/missing host or
@@ -137,11 +234,24 @@ export async function PATCH(request: NextRequest) {
       oldValues[key] = configManager.get(key);
     }
 
-    await configManager.setAdminConfig(updates);
+    if (jmapServers) {
+      // The secrets the dashboard didn't send come from the stored list, not
+      // this instance's copy: a secret saved elsewhere a moment ago stays.
+      const { jmapServers: _servers, ...rest } = updates;
+      void _servers;
+      if (Object.keys(rest).length > 0) await configManager.setAdminConfig(rest);
+      const incoming = jmapServers;
+      updates.jmapServers = await configManager.updateAdminConfig<unknown>('jmapServers', (current) =>
+        parseJmapServers(withStoredClientSecrets(incoming, parseJmapServers(current))), []);
+    } else {
+      await configManager.setAdminConfig(updates);
+    }
     await auditLog('config.update', { changes: Object.keys(updates).map(k => ({ key: k, old: oldValues[k], new: updates[k] })) }, ip);
 
     return NextResponse.json({ ok: true });
   } catch (error) {
+    const readOnly = configReadOnlyResponse(error);
+    if (readOnly) return readOnly;
     logger.error('Admin config update error', { error: error instanceof Error ? error.message : 'Unknown error' });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
@@ -162,8 +272,13 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Key is required' }, { status: 400 });
     }
 
-    if (!CONFIG_ENV_MAP[key]) {
+    if (!isConfigKey(key)) {
       return NextResponse.json({ error: `Unknown config key: ${key}` }, { status: 400 });
+    }
+
+    // Reverting the session secret removes the one the setup wizard stored.
+    if (key === 'sessionSecret') {
+      return NextResponse.json({ error: SESSION_SECRET_REFUSED }, { status: 400 });
     }
 
     const oldValue = configManager.get(key);
@@ -172,6 +287,8 @@ export async function DELETE(request: NextRequest) {
 
     return NextResponse.json({ ok: true });
   } catch (error) {
+    const readOnly = configReadOnlyResponse(error);
+    if (readOnly) return readOnly;
     logger.error('Admin config revert error', { error: error instanceof Error ? error.message : 'Unknown error' });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }

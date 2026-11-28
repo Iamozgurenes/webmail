@@ -89,10 +89,63 @@ describe('Copy to entry of the message menu', () => {
     });
     fireEvent.mouseEnter(screen.getByTestId('ctx-move-to').parentElement!);
 
+    // The shared account's own folders at the top, the open one greyed; the
+    // login's own folders one level down, under its name.
     const items = screen.getAllByTestId(/^move-to:/).map((el) => el.getAttribute('data-testid'));
-    expect(items).toEqual(['move-to:S:junk', 'move-to:inbox', 'move-to:junk']);
+    expect(items).toEqual(['move-to:S:inbox', 'move-to:S:junk']);
+    expect(screen.getByTestId('move-to:S:inbox')).toBeDisabled();
+    expect(screen.getByTestId('move-account:A')).toHaveTextContent('me@example.org');
 
     fireEvent.click(screen.getByTestId('move-to:S:junk'));
     expect(onMoveToMailbox).toHaveBeenCalledWith('S:junk');
+  });
+});
+
+// #1888: Copy to a folder of the message's own login, a shared (team)
+// mailbox's folders included, also with no other account connected.
+describe('Copy to a folder of the same login', () => {
+  const sharedBox = (id: string, name: string, role?: string) =>
+    mailbox(`S:${id}`, { name, role, originalId: id, accountId: 'S', accountName: 'team@example.org', isShared: true });
+  const mailboxes = [
+    mailbox('inbox', { role: 'inbox', name: 'Inbox', accountId: 'A', accountName: 'me@example.org' }),
+    mailbox('projects', { name: 'Projects', accountId: 'A', accountName: 'me@example.org' }),
+    sharedBox('inbox', 'Inbox', 'inbox'),
+    sharedBox('cases', 'Cases'),
+  ];
+  const copyOwn = { accountId: 'local-A', label: 'me@example.org' };
+
+  it("offers the login's own folders and the team mailbox's, and copies into the picked one", () => {
+    const onCopyToAccount = vi.fn();
+    renderMenu({ mailboxes, onCopyToAccount, copyOwn, copyTargets: [] });
+    const entry = screen.getByTestId('ctx-copy-to');
+    expect(entry).toHaveTextContent('copy_to');
+    fireEvent.mouseEnter(entry.parentElement!);
+    expect(screen.getByTestId('copy-to-folder:projects')).toBeTruthy();
+    // The open folder can't take a copy of what it holds.
+    expect(screen.getByTestId('copy-to-folder:inbox')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('copy-to-folder:projects'));
+    expect(onCopyToAccount).toHaveBeenCalledWith('local-A', 'projects');
+  });
+
+  it("copies into a folder of the team mailbox", () => {
+    const onCopyToAccount = vi.fn();
+    renderMenu({ mailboxes, onCopyToAccount, copyOwn, copyTargets: [] });
+    fireEvent.mouseEnter(screen.getByTestId('ctx-copy-to').parentElement!);
+    fireEvent.mouseEnter(screen.getByTestId('move-account:S').parentElement!);
+    fireEvent.click(screen.getByTestId('copy-to-folder:S:cases'));
+    expect(onCopyToAccount).toHaveBeenCalledWith('local-A', 'S:cases');
+  });
+
+  it('lists them above the other accounts, under the login\'s name', () => {
+    renderMenu({
+      mailboxes,
+      onCopyToAccount: vi.fn(),
+      copyOwn,
+      copyTargets: [{ accountId: 'local-B', label: 'bob@example.org', mailboxes: otherMailboxes }],
+    });
+    fireEvent.mouseEnter(screen.getByTestId('ctx-copy-to').parentElement!);
+    const ids = screen.getAllByTestId(/^copy-to(-folder)?:/).map((el) => el.getAttribute('data-testid'));
+    expect(ids.indexOf('copy-to-folder:projects')).toBeLessThan(ids.indexOf('copy-to:local-B:b-work'));
+    expect(screen.getByText('me@example.org')).toBeTruthy();
   });
 });

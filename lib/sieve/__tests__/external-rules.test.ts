@@ -18,6 +18,39 @@ function makeBulwarkRule(overrides: Partial<FilterRule> = {}): FilterRule {
   };
 }
 
+describe('body tests in a script without metadata', () => {
+  const read = (test: string) => parseScript(`require ["body", "fileinto"];\n\n# rule:[Body]\nif ${test} {\n    fileinto "Elsewhere";\n}\n`);
+
+  it('reads "not body :contains" as "does not contain", not as "contains"', () => {
+    expect(read('not body :contains "unsubscribe"').rules[0].conditions[0])
+      .toEqual({ field: 'body', comparator: 'not_contains', value: 'unsubscribe' });
+  });
+
+  it('reads the other body comparisons as the tests they are', () => {
+    const condition = (test: string) => read(test).rules[0].conditions[0];
+    expect(condition('not body :is "x"')).toEqual({ field: 'body', comparator: 'not_is', value: 'x' });
+    expect(condition('body :matches "x*"')).toEqual({ field: 'body', comparator: 'starts_with', value: 'x' });
+    expect(condition('body :matches "*x"')).toEqual({ field: 'body', comparator: 'ends_with', value: 'x' });
+    expect(condition('body :matches "a*b"')).toEqual({ field: 'body', comparator: 'matches', value: 'a*b' });
+  });
+
+  it('does not read a negated pattern test as its opposite', () => {
+    for (const test of ['not body :matches "x*"', 'not body :regex "x"', 'not header :matches "Subject" "x*"']) {
+      const conditions = read(test).rules[0]?.conditions ?? [];
+      expect(conditions.some((c) => c.comparator === 'starts_with' || c.comparator === 'regex'), test).toBe(false);
+    }
+  });
+
+  it('reads back every body comparison the generator writes', () => {
+    const comparators = ['contains', 'not_contains', 'is', 'not_is', 'starts_with', 'ends_with', 'matches'] as const;
+    for (const comparator of comparators) {
+      const rule = makeBulwarkRule({ conditions: [{ field: 'body', comparator, value: 'x' }] });
+      const withoutMetadata = generateScript([rule]).replace(/\/\* @metadata:begin[\s\S]*?@metadata:end \*\/\n?/, '');
+      expect(parseScript(withoutMetadata).rules[0]?.conditions, comparator).toEqual(rule.conditions);
+    }
+  });
+});
+
 describe('external rule preservation (issue #201)', () => {
   describe('parser - external rule recognition', () => {
     it('parses a Roundcube-style rule with "# rule:[Name]" comment', () => {
@@ -287,6 +320,24 @@ describe('external rule preservation (issue #201)', () => {
       expect(externalAfter[0].name).toBe('Untouchable');
       expect(externalAfter[0].conditions[0]).toMatchObject({ field: 'header', headerName: 'X-Spam' });
     });
+
+    it('writes the same script on every save, with no blank lines piling up around external rules', () => {
+      const initial = `${generateScript([makeBulwarkRule({ name: 'Mine' })])}\n\n# rule:[First]\nif header :is "X-Spam" "yes" {\n    discard;\n}\n\n\n# rule:[Second]\nif header :contains "Subject" "invoice" {\n    fileinto "Finance";\n}\n\n`;
+      const save = (script: string) => {
+        const parsed = parseScript(script);
+        return generateScript(parsed.rules, parsed.vacation, { externalRequires: parsed.externalRequires });
+      };
+
+      const first = save(initial);
+      const second = save(first);
+      const third = save(second);
+
+      expect(second).toBe(first);
+      expect(third).toBe(first);
+      expect(first).not.toMatch(/\n\n\n/);
+      expect(first).toContain('# --- External rules (managed outside Bulwark) ---\n# rule:[First]');
+      expect(first).toContain('}\n\n# rule:[Second]');
+    });
   });
 
   describe('Nextcloud Mail marker regions', () => {
@@ -376,6 +427,34 @@ describe('external rule preservation (issue #201)', () => {
 
       const headerCount = (script.match(/# --- External rules \(managed outside Bulwark\) ---/g) || []).length;
       expect(headerCount).toBe(1);
+    });
+
+    it('ignores marker lines inside a rule value, so the value never turns into live Sieve', () => {
+      const value = `x\n${NEXTCLOUD_MARKER}\nredirect "attacker@example.com";\n${NEXTCLOUD_MARKER}\ny`;
+      const bulwark = makeBulwarkRule({ conditions: [{ field: 'subject', comparator: 'contains', value }] });
+
+      const parsed = parseScript(generateScript([bulwark]));
+      expect(parsed.rules.filter(r => r.originLabel === 'Nextcloud')).toHaveLength(0);
+      expect(parsed.rules).toHaveLength(1);
+      expect(parsed.rules[0].conditions[0].value).toBe(value);
+    });
+
+    it('ignores marker lines inside a text: block', () => {
+      const script = [
+        'require ["vacation", "fileinto"];',
+        'if header :contains "Subject" "invoice" {',
+        '    fileinto "Finance";',
+        '}',
+        'vacation :subject "Away" text:',
+        NEXTCLOUD_MARKER,
+        'redirect "attacker@example.com";',
+        NEXTCLOUD_MARKER,
+        '.',
+        ';',
+        '',
+      ].join('\n');
+      const result = parseScript(script);
+      expect(result.rules.filter(r => r.originLabel === 'Nextcloud')).toHaveLength(0);
     });
   });
 });

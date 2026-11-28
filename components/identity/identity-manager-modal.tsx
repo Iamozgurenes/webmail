@@ -2,12 +2,15 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { useTranslations } from 'next-intl';
-import { X, Mail, Pencil, Trash2, Plus, AlertTriangle, Star } from '@/components/icons';
-import { cn } from '@/lib/utils';
+import { Mail, Pencil, Trash2, Plus, AlertTriangle, Star } from '@/components/icons';
 import { Button } from '@/components/ui/button';
+import { IconButton } from '@/components/ui/icon-button';
+import { Dialog } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { IdentityForm } from './identity-form';
-import { useIdentityStore } from '@/stores/identity-store';
+import {
+  useIdentityStore, createIdentityWithHooks, updateIdentityWithHooks, deleteIdentityWithHooks,
+} from '@/stores/identity-store';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAccountStore } from '@/stores/account-store';
 import { useSettingsStore } from '@/stores/settings-store';
@@ -22,15 +25,15 @@ function useRefreshIdentities() {
 }
 import type { Identity, EmailAddress } from '@/lib/jmap/types';
 import { toast } from '@/stores/toast-store';
-import { useFocusTrap } from '@/hooks/use-focus-trap';
 import { useConfirmDialog } from '@/hooks/use-confirm-dialog';
+import { useDiscardChanges } from '@/components/settings/use-discard-changes';
 import { toUnicodeEmail } from '@/lib/idn';
-
-function emailMatchesUsername(email: string, username: string): boolean {
-  if (email === username) return true;
-  if (!username.includes('@') && email.split('@')[0] === username) return true;
-  return false;
-}
+import { getPlainTextSignature } from '@/lib/signature-utils';
+import { sortIdentities } from '@/lib/identity-order';
+import { useRestriction } from '@/hooks/use-restriction';
+import { ToggleSwitch } from '@/components/settings/settings-section';
+import { isReplyOnlyIdentity, setIdentityReplyOnly } from '@/lib/reply-only-identities';
+import { copySignatureToUsers, signatureFieldsOf, signatureSourceOf } from '@/lib/shared-signatures';
 
 interface IdentityFormData {
   name: string;
@@ -48,13 +51,26 @@ interface IdentityManagerModalProps {
 
 export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalProps) {
   const t = useTranslations('identities');
+  const tAddr = useTranslations('uxs2_ident.addresses');
   const tNotif = useTranslations('notifications');
+  // A locked or hidden signature: the identity's own isn't what it sends with.
+  const signatureRestriction = useRestriction('signature');
+  const showOwnSignature = !signatureRestriction.locked && !signatureRestriction.hidden;
 
   const client = useAuthStore((state) => state.client);
   const identities = useIdentityStore((state) => state.identities);
   const _preferredPrimaryId = useIdentityStore((state) => state.preferredPrimaryId);
   const setPreferredPrimary = useIdentityStore((state) => state.setPreferredPrimary);
   const syncIdentities = useSyncIdentities();
+  // Addresses kept for replies only (#1673), per login like the default sender.
+  const loginId = useAccountStore((state) => state.activeAccountId);
+  const replyOnlyIdentities = useSettingsStore((state) => state.replyOnlyIdentities);
+  const signatureSources = useSettingsStore((state) => state.signatureSources);
+  const setReplyOnly = useCallback((identity: Identity, replyOnly: boolean) => {
+    if (!loginId) return;
+    const current = useSettingsStore.getState().replyOnlyIdentities;
+    useSettingsStore.getState().updateSetting('replyOnlyIdentities', setIdentityReplyOnly(current, loginId, identity.id, replyOnly));
+  }, [loginId]);
 
   const refreshIdentitiesFromServer = useRefreshIdentities();
 
@@ -68,6 +84,13 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [formDirty, setFormDirty] = useState(false);
+  // Reopened, the dialog starts on the list, not on a form left open.
+  useEffect(() => {
+    if (isOpen) return;
+    setIsCreating(false);
+    setEditingId(null);
+  }, [isOpen]);
   const { dialogProps: confirmDialogProps, confirm: confirmDialog } = useConfirmDialog();
 
   // Re-fetch all identities from server and update stores
@@ -77,17 +100,7 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
       const serverIdentities = await client.getIdentities();
       const username = useAuthStore.getState().username;
       const preferredPrimaryId = useIdentityStore.getState().preferredPrimaryId;
-      const sorted = [...serverIdentities].sort((a, b) => {
-        const aMatch = emailMatchesUsername(a.email, username || '');
-        const bMatch = emailMatchesUsername(b.email, username || '');
-        if (aMatch && !bMatch) return -1;
-        if (!aMatch && bMatch) return 1;
-        if (aMatch && bMatch) {
-          if (!a.mayDelete && b.mayDelete) return -1;
-          if (a.mayDelete && !b.mayDelete) return 1;
-        }
-        return 0;
-      });
+      const sorted = sortIdentities(serverIdentities, username || '');
       // Move preferred primary to front if set
       if (preferredPrimaryId) {
         const idx = sorted.findIndex((id) => id.id === preferredPrimaryId);
@@ -104,79 +117,70 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
     }
   }, [client, syncIdentities]);
 
-  // Focus trap with Escape handling
-  const modalRef = useFocusTrap({
-    isActive: isOpen,
-    onEscape: () => {
-      if (isCreating || editingId) {
-        setIsCreating(false);
-        setEditingId(null);
-      } else {
-        onClose();
-      }
-    },
-    restoreFocus: true,
-  });
+  // Unsaved input in the create or edit form is only dropped once the user
+  // says so (R5); an outside click is ignored while there is some.
+  const { confirmDiscard, discardDialog } = useDiscardChanges();
+  const cancelForm = useCallback(async () => {
+    if (!(await confirmDiscard(formDirty))) return;
+    setIsCreating(false);
+    setEditingId(null);
+  }, [confirmDiscard, formDirty]);
 
-  // Close on click outside (but not when ConfirmDialog is open)
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (confirmDialogProps.isOpen) return;
-      if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      return () => document.removeEventListener('mousedown', handleClickOutside);
+  // Escape, the X and an outside click close the open form first, then the
+  // dialog: the innermost layer only.
+  const requestClose = useCallback(async () => {
+    if (isCreating || editingId) {
+      await cancelForm();
+      return;
     }
-  }, [isOpen, onClose, modalRef, confirmDialogProps.isOpen]);
+    onClose();
+  }, [isCreating, editingId, cancelForm, onClose]);
 
   const handleCreate = useCallback(async (data: IdentityFormData) => {
     if (!client) return;
 
     try {
-      await client.createIdentity(
-        data.name,
-        data.email,
-        data.replyTo,
-        data.bcc,
-        data.textSignature,
-        data.htmlSignature
-      );
+      if (!(await createIdentityWithHooks(client, data))) return;
 
       await refreshIdentities();
       setIsCreating(false);
-      toast.success(tNotif('identity_created'));
+      toast.success(tAddr('added'));
     } catch (error) {
       const message = error instanceof Error ? error.message : t('validation_errors.unknown_error');
       toast.error(tNotif('identity_create_failed', { error: message }));
       throw error;
     }
-  }, [client, refreshIdentities, t, tNotif]);
+  }, [client, refreshIdentities, t, tAddr, tNotif]);
 
   const handleUpdate = useCallback(async (identity: Identity, data: IdentityFormData) => {
     if (!client) return;
 
     try {
-      await client.updateIdentity(identity.id, {
+      const saved = await updateIdentityWithHooks(client, identity, {
         name: data.name,
         replyTo: data.replyTo,
         bcc: data.bcc,
         textSignature: data.textSignature,
         htmlSignature: data.htmlSignature,
       });
+      if (!saved) return;
+      // The addresses using this one's signature get the new one too (#1190).
+      if ('htmlSignature' in data || 'textSignature' in data) {
+        await copySignatureToUsers(client, identity, signatureFieldsOf({
+          htmlSignature: data.htmlSignature ?? null,
+          textSignature: data.textSignature ?? null,
+        }));
+      }
 
       await refreshIdentities();
       setEditingId(null);
-      toast.success(tNotif('identity_updated'));
+      toast.success(tAddr('saved'));
     } catch (error) {
       const message = error instanceof Error ? error.message : t('validation_errors.unknown_error');
       toast.error(tNotif('identity_update_failed', { error: message }));
       throw error;
     }
-  }, [client, refreshIdentities, t, tNotif]);
+  }, [client, refreshIdentities, t, tAddr, tNotif]);
 
   const handleDelete = useCallback(async (identity: Identity) => {
     if (!client) return;
@@ -186,7 +190,7 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
     }
 
     const confirmed = await confirmDialog({
-      title: t('delete_confirm_title'),
+      title: tAddr('delete_title'),
       message: t('delete_confirm'),
       confirmText: t('delete_button'),
       variant: "destructive",
@@ -196,30 +200,35 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
     setDeletingId(identity.id);
 
     try {
-      await client.deleteIdentity(identity.id);
+      if (!(await deleteIdentityWithHooks(client, identity))) return;
       await refreshIdentities();
-      toast.success(tNotif('identity_deleted'));
+      toast.success(tAddr('deleted'));
     } catch (error) {
       const message = error instanceof Error ? error.message : t('validation_errors.unknown_error');
       toast.error(tNotif('identity_delete_failed', { error: message }));
     } finally {
       setDeletingId(null);
     }
-  }, [client, refreshIdentities, t, tNotif, confirmDialog]);
+  }, [client, refreshIdentities, t, tAddr, tNotif, confirmDialog]);
 
   const handleSetPrimary = useCallback((identity: Identity) => {
-    setPreferredPrimary(identity.id);
     // Persist the choice per account in the synced settings store so it
     // survives clearing site data, follows the user across devices, and shows
     // up in exported settings (issue #507). JMAP identity ids are account-
     // scoped, so the default is keyed by the active account.
     const activeAccountId = useAccountStore.getState().activeAccountId;
+    setPreferredPrimary(identity.id, activeAccountId);
     if (activeAccountId) {
       const current = useSettingsStore.getState().preferredIdentityIds;
       useSettingsStore.getState().updateSetting('preferredIdentityIds', {
         ...current,
         [activeAccountId]: identity.id,
       });
+      // New mail goes out from the default address: it can't be for replies only.
+      const replyOnly = useSettingsStore.getState().replyOnlyIdentities;
+      if (isReplyOnlyIdentity(replyOnly, activeAccountId, identity.id)) {
+        useSettingsStore.getState().updateSetting('replyOnlyIdentities', setIdentityReplyOnly(replyOnly, activeAccountId, identity.id, false));
+      }
     }
     // Re-sort: move the preferred identity to the front
     const reordered = [identity, ...identities.filter((id) => id.id !== identity.id)];
@@ -228,46 +237,30 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
     toast.success(tNotif('identity_set_primary'));
   }, [identities, setPreferredPrimary, syncIdentities, tNotif]);
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 bg-black/50 backdrop-blur-[1px] flex items-center justify-center z-50 p-4 animate-in fade-in duration-150">
-      <div
-        ref={modalRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="identity-modal-title"
-        className={cn(
-          'bg-background border border-border rounded-lg shadow-xl',
-          'w-full max-w-3xl max-h-[90vh] overflow-hidden',
-          'animate-in zoom-in-95 duration-200'
-        )}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <div className="flex items-center gap-3">
-            <Mail className="w-5 h-5 text-muted-foreground" />
-            <h2 id="identity-modal-title" className="text-lg font-semibold text-foreground">
-              {t('modal_title')}
-            </h2>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-md hover:bg-muted transition-colors duration-150 text-muted-foreground hover:text-foreground"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 overflow-y-auto max-h-[calc(90vh-80px)]">
+    <>
+    <Dialog
+      isOpen={isOpen}
+      onClose={() => void requestClose()}
+      dirty={formDirty}
+      size="lg"
+      className="max-w-3xl max-h-[90vh]"
+      title={
+        <span className="flex items-center gap-3">
+          <Mail className="w-5 h-5 text-muted-foreground" />
+          {tAddr('modal_title')}
+        </span>
+      }
+    >
+        <div className="pt-4">
           {/* Create New Form */}
           {isCreating && (
             <div className="mb-6 p-4 border border-border rounded-lg bg-muted/30">
-              <h3 className="text-sm font-semibold mb-4">{t('create_new')}</h3>
+              <h3 className="text-sm font-semibold mb-4">{tAddr('add')}</h3>
               <IdentityForm
                 onSave={handleCreate}
-                onCancel={() => setIsCreating(false)}
+                onCancel={() => void cancelForm()}
+                onDirtyChange={setFormDirty}
               />
             </div>
           )}
@@ -279,7 +272,7 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
               className="mb-6 w-full sm:w-auto"
             >
               <Plus className="w-4 h-4 me-2" />
-              {t('create_new')}
+              {tAddr('add')}
             </Button>
           )}
 
@@ -293,21 +286,24 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
                 {editingId === identity.id ? (
                   <div className="p-4 bg-muted/30">
                     <h3 className="text-sm font-semibold mb-4">
-                      {t('edit_identity')}
+                      {tAddr('edit')}
                     </h3>
                     <IdentityForm
                       identity={identity}
+                      signatureFrom={signatureSourceOf(signatureSources, loginId, identity.id, identities)}
                       onSave={(data) => handleUpdate(identity, data)}
-                      onCancel={() => setEditingId(null)}
+                      onCancel={() => void cancelForm()}
+                      onDirtyChange={setFormDirty}
                     />
                   </div>
                 ) : (
                   <div className="p-4">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 sm:flex-nowrap">
+                      {/* On a phone the actions go under the name instead of squeezing it. */}
+                      <div className="flex-1 min-w-0 max-sm:basis-full">
                         <div className="flex items-center gap-2 mb-1">
-                          <h3 className="font-semibold text-foreground truncate">
-                            {identity.name}
+                          <h3 className="font-semibold text-foreground truncate" title={identity.name || toUnicodeEmail(identity.email)} dir="auto">
+                            {identity.name || toUnicodeEmail(identity.email)}
                           </h3>
                           {identities[0]?.id === identity.id && (
                             <span className="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
@@ -315,9 +311,11 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
                             </span>
                           )}
                         </div>
-                        <p className="text-sm text-muted-foreground truncate">
-                          {toUnicodeEmail(identity.email)}
-                        </p>
+                        {identity.name && (
+                          <p className="text-sm text-muted-foreground truncate" title={toUnicodeEmail(identity.email)}>
+                            {toUnicodeEmail(identity.email)}
+                          </p>
+                        )}
 
                         {/* Additional Info */}
                         <div className="mt-2 space-y-1 text-xs text-muted-foreground">
@@ -331,58 +329,63 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
                               {t('display.bcc')} {identity.bcc.map((a) => toUnicodeEmail(a.email)).join(', ')}
                             </p>
                           )}
-                          {identity.textSignature && (
+                          {/* An HTML-only signature shows as its text, not as none. */}
+                          {showOwnSignature && getPlainTextSignature(identity) && (
                             <p className="line-clamp-2">
-                              {t('display.signature')} {identity.textSignature}
+                              {t('display.signature')} {getPlainTextSignature(identity)}
                             </p>
                           )}
                         </div>
                       </div>
 
                       {/* Actions */}
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1 max-sm:ms-auto">
                         {identities[0]?.id !== identity.id && identities.length > 1 && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
+                          <IconButton
+                            label={t('set_as_primary')}
                             onClick={() => handleSetPrimary(identity)}
                             disabled={!!editingId || isCreating}
-                            title={t('set_as_primary')}
                           >
-                            <Star className="w-4 h-4" />
-                          </Button>
+                            <Star />
+                          </IconButton>
                         )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
+                        <IconButton
+                          label={tAddr('edit')}
                           onClick={() => setEditingId(identity.id)}
                           disabled={!!editingId || isCreating}
                         >
-                          <Pencil className="w-4 h-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDelete(identity)}
-                          disabled={
-                            !identity.mayDelete ||
-                            !!editingId ||
-                            isCreating ||
-                            deletingId === identity.id
-                          }
-                          className={!identity.mayDelete ? 'opacity-30' : ''}
-                        >
-                          {!identity.mayDelete ? (
-                            <AlertTriangle className="w-4 h-4 text-yellow-500" />
-                          ) : (
-                            <Trash2 className="w-4 h-4 text-destructive" />
-                          )}
-                        </Button>
+                          <Pencil />
+                        </IconButton>
+                        {/* Read-only identities show no Delete (R11); the line below says why.
+                            Nor the primary address: mail goes out from it (settings-p3-20). */}
+                        {identity.mayDelete && identities[0]?.id !== identity.id && (
+                          <IconButton
+                            label={t('delete_button')}
+                            onClick={() => handleDelete(identity)}
+                            disabled={!!editingId || isCreating || deletingId === identity.id}
+                            className="text-destructive hover:text-destructive"
+                          >
+                            <Trash2 />
+                          </IconButton>
+                        )}
                       </div>
                     </div>
 
+                    {/* Not for the default address, which new mail starts from. */}
+                    {loginId && identities.length > 1 && identities[0]?.id !== identity.id && (
+                      <div className="mt-3 flex items-center justify-between gap-3">
+                        <span className="text-sm text-muted-foreground">{tAddr('offer_new_mail')}</span>
+                        <ToggleSwitch
+                          checked={!isReplyOnlyIdentity(replyOnlyIdentities, loginId, identity.id)}
+                          onChange={(offered) => setReplyOnly(identity, !offered)}
+                          ariaLabel={tAddr('offer_new_mail_named', { address: toUnicodeEmail(identity.email) })}
+                          testId="identity-offer-new-mail"
+                        />
+                      </div>
+                    )}
+
                     {!identity.mayDelete && (
-                      <p className="text-xs text-yellow-600 dark:text-yellow-500 mt-2 flex items-center gap-1">
+                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" />
                         {t('cannot_delete')}
                       </p>
@@ -395,14 +398,14 @@ export function IdentityManagerModal({ isOpen, onClose }: IdentityManagerModalPr
             {identities.length === 0 && !isCreating && (
               <div className="text-center py-12 text-muted-foreground">
                 <Mail className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                <p className="text-sm">{t('no_identities')}</p>
+                <p className="text-sm">{tAddr('count', { count: 0 })}</p>
               </div>
             )}
           </div>
         </div>
-      </div>
-
-      <ConfirmDialog {...confirmDialogProps} />
-    </div>
+    </Dialog>
+    <ConfirmDialog {...confirmDialogProps} />
+    {discardDialog}
+    </>
   );
 }
