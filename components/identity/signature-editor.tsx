@@ -6,6 +6,7 @@ import { RichTextEditor } from '@/components/email/rich-text-editor';
 import { sanitizeSignatureHtml, sanitizeSignatureHtmlForDisplay } from '@/lib/email-sanitization';
 import { htmlToPlainText } from '@/lib/html-to-text';
 import { textToParagraphHtml } from '@/lib/text-to-paragraph-html';
+import { useAuthStore } from '@/stores/auth-store';
 import { useSettingsStore } from '@/stores/settings-store';
 import { cn } from '@/lib/utils';
 
@@ -62,6 +63,12 @@ export function SignatureEditor({ html, text, plainOnly, disabled, onChange, not
 }) {
   const t = useTranslations('uxs_vacation');
   const showAdvanced = useSettingsStore((s) => s.showAdvancedSettings);
+  const client = useAuthStore((s) => s.client);
+  // A server that keeps pictures for signatures (the Legacy Proxy) takes a file;
+  // any other keeps to a web address.
+  const pictureUpload = client?.supportsSignatureImages?.() && client.uploadSignatureImage
+    ? (file: File) => client.uploadSignatureImage!(file)
+    : undefined;
   const [source, setSource] = useState(false);
   const labelId = useId();
   const sizeId = useId();
@@ -141,9 +148,10 @@ export function SignatureEditor({ html, text, plainOnly, disabled, onChange, not
           <RichTextEditor
             content={html || textToParagraphHtml(text)}
             onChange={editHtml}
-            // A few lines and a logo: the out-of-office toolbar plus a picture by web address.
+            // A few lines and a logo: the out-of-office toolbar plus a picture, by web address or from a file.
             toolbar="short"
             pictureFromWeb
+            pictureUpload={pictureUpload}
             ariaLabel={t('signature_label')}
             ariaInvalid={tooLong}
             ariaDescribedBy={sizeShown ? sizeId : undefined}

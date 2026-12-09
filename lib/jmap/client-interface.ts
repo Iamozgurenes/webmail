@@ -609,6 +609,13 @@ export interface IJMAPClient {
           noHold?: boolean;
         },
   ): Promise<{ blobId: string; size: number; type: string }>;
+  /**
+   * Whether the server keeps pictures for signatures (the Legacy Proxy
+   * does; a plain JMAP server doesn't, and a signature takes a web address).
+   */
+  supportsSignatureImages?(): boolean;
+  /** Uploads a picture for a signature and returns the https address it is served at. */
+  uploadSignatureImage?(file: File): Promise<string>;
   getBlobDownloadUrl(blobId: string, name?: string, type?: string, accountId?: string): string;
   fetchBlob(blobId: string, name?: string, type?: string, accountId?: string): Promise<Blob>;
   fetchBlobAsObjectUrl(blobId: string, name?: string, type?: string, accountId?: string): Promise<string>;

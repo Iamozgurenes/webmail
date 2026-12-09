@@ -8204,7 +8204,14 @@
       "address_hint": "Resim web'de kalır ve oradan gösterilir.",
       "description": "Açıklama",
       "invalid": "https:// ile başlayan bir web adresi girin.",
-      "insert": "Ekle"
+      "insert": "Ekle",
+      "upload": "Bilgisayarından yükle",
+      "uploading": "Yükleniyor…",
+      "upload_hint": "PNG, JPEG, GIF veya WebP, en çok 2 MB. Ya da aşağıya bir web adresi gir.",
+      "upload_failed": "Resim yüklenemedi.",
+      "upload_failed_type": "PNG, JPEG, GIF veya WebP bir resim seç.",
+      "upload_failed_large": "Resim 2 MB'tan büyük.",
+      "upload_failed_quota": "İzin verilen en çok resmi (20) yükledin."
     },
     "sign_in_page": {
       "open_app": "Bulwark'ı aç",

@@ -203,6 +203,11 @@ interface RichTextEditorProps {
    * pasted or dropped still need onImageUpload.
    */
   pictureFromWeb?: boolean;
+  /**
+   * With pictureFromWeb: sends a chosen file to the server and resolves with the
+   * https address it is served at, so the Picture dialog can offer a file as well.
+   */
+  pictureUpload?: (file: File) => Promise<string>;
   /** The editing area's accessible name ("Message"). */
   ariaLabel?: string;
   /** The body failed validation: exposed as aria-invalid on the editing area. */
@@ -526,6 +531,7 @@ export function RichTextEditor({
   onChange,
   onImageUpload,
   pictureFromWeb = false,
+  pictureUpload,
   placeholder,
   className,
   hasError,
@@ -1786,6 +1792,7 @@ export function RichTextEditor({
       {pictureFromWeb && (
         <ImageUrlDialog
           isOpen={pictureDialog}
+          upload={pictureUpload}
           onClose={() => setPictureDialog(false)}
           onSubmit={({ src, alt }) => {
             editor.chain().focus().insertContent({ type: "image", attrs: { src, alt: alt || null } }).run();

@@ -8204,7 +8204,14 @@
       "address_hint": "Pilt jääb veebi ja seda näidatakse sealt.",
       "description": "Kirjeldus",
       "invalid": "Sisestage veebiaadress, mis algab https://.",
-      "insert": "Lisa"
+      "insert": "Lisa",
+      "upload": "Upload from your computer",
+      "uploading": "Uploading…",
+      "upload_hint": "PNG, JPEG, GIF or WebP, up to 2 MB. Or enter a web address below.",
+      "upload_failed": "The picture could not be uploaded.",
+      "upload_failed_type": "Choose a PNG, JPEG, GIF or WebP picture.",
+      "upload_failed_large": "The picture is larger than 2 MB.",
+      "upload_failed_quota": "You have uploaded the most pictures allowed (20)."
     },
     "sign_in_page": {
       "open_app": "Ava Bulwark",

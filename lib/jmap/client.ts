@@ -283,6 +283,18 @@ export class AccountUnavailableError extends Error {
 }
 
 /**
+ * The server refused a signature's picture. `reason` is the proxy's word for
+ * it: type (not PNG, JPEG, GIF or WebP), tooLarge, quota (20 pictures),
+ * empty; badAddress when its answer carried no https address.
+ */
+export class SignatureImageRefusedError extends Error {
+  constructor(readonly status: number, readonly reason?: string) {
+    super(`The server refused the signature picture (${status}${reason ? `, ${reason}` : ''})`);
+    this.name = 'SignatureImageRefusedError';
+  }
+}
+
+/**
  * Not sent: the server refused this login's credentials a moment ago, after a
  * fresh try at the session. Each refused request counts towards the server's
  * ban on failed logins, and a ban locks out everyone behind the same address
@@ -7096,6 +7108,40 @@ export class JMAPClient implements IJMAPClient {
         settle(() => reject(error));
       }
     });
+  }
+
+  /**
+   * Where the Legacy Proxy takes a signature's picture: beside its blob upload,
+   * `<proxy>/jmap/upload/{accountId}` -> `<proxy>/jmap/signature-image`. Null
+   * on a server whose upload URL isn't shaped like the proxy's.
+   */
+  private signatureImageUploadUrl(): string | null {
+    const uploadUrl = this.session?.uploadUrl;
+    if (!uploadUrl || !/\/jmap\/upload\/\{accountId\}\/?$/.test(uploadUrl)) return null;
+    return uploadUrl.replace(/\/upload\/\{accountId\}\/?$/, '/signature-image');
+  }
+
+  supportsSignatureImages(): boolean {
+    return this.signatureImageUploadUrl() !== null;
+  }
+
+  async uploadSignatureImage(file: File): Promise<string> {
+    const url = this.signatureImageUploadUrl();
+    if (!url) throw new Error('This server does not keep pictures for signatures');
+    const response = await this.authenticatedFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    }, { timeoutMs: JMAPClient.TRANSFER_TIMEOUT_MS });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      throw new SignatureImageRefusedError(response.status, body?.error);
+    }
+    const result = await response.json().catch(() => null) as { url?: unknown } | null;
+    if (typeof result?.url !== 'string' || !/^https:\/\//i.test(result.url)) {
+      throw new SignatureImageRefusedError(502, 'badAddress');
+    }
+    return result.url;
   }
 
   // Signature accepts either the legacy positional accountId string OR
