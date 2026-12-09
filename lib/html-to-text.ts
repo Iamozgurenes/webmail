@@ -67,6 +67,8 @@ export interface HtmlToPlainTextOptions {
    * out. Without it, images are left out.
    */
   imageAlt?: (alt: string) => string;
+  /** Write a link as `text <href>`. Off, only its text is kept. Default on. */
+  includeLinkTargets?: boolean;
 }
 
 function normalizeLineBreaks(value: string): string {
@@ -92,7 +94,7 @@ export function htmlToPlainText(html: string, options: HtmlToPlainTextOptions = 
 }
 
 function nodesToPlainText(nodes: NodeListOf<ChildNode>, options: HtmlToPlainTextOptions): string {
-  const { paragraphSpacing = false, mailMarkup = false } = options;
+  const { paragraphSpacing = false, mailMarkup = false, includeLinkTargets = true } = options;
   const chunks: string[] = [];
 
   const appendText = (value: string) => {
@@ -159,7 +161,7 @@ function nodesToPlainText(nodes: NodeListOf<ChildNode>, options: HtmlToPlainText
       return;
     }
 
-    if (tagName === 'a') {
+    if (tagName === 'a' && includeLinkTargets) {
       const text = element.textContent?.replace(/\s+/g, ' ').trim() || '';
       const href = element.getAttribute('href')?.trim() || '';
       const normalizedHref = href.replace(/^mailto:/i, '');

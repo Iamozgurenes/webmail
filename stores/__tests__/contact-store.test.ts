@@ -581,12 +581,54 @@ describe('contact-store', () => {
       expect(useContactStore.getState().getGroupMembers('g1')).toHaveLength(1);
     });
 
+    // bulwarkmail/desktop#11: with every login listed, card ids carry the
+    // login's prefix; a member listed by its server id is still found, once.
+    it('finds members listed by server id when the ids carry a login prefix', () => {
+      const byId = makeContact({ id: 'L1:c1', originalId: 'c1', uid: 'urn:uuid:anna', localAccountId: 'L1', accountId: 'A' });
+      const byUid = makeContact({ id: 'L1:c2', originalId: 'c2', uid: 'urn:uuid:ben', localAccountId: 'L1', accountId: 'A' });
+      const otherLogin = makeContact({ id: 'L2:A:c1', originalId: 'c1', uid: 'urn:uuid:anna', localAccountId: 'L2', accountId: 'A' });
+      const otherAccount = makeContact({ id: 'L1:B:c1', originalId: 'c1', uid: 'urn:uuid:carl', localAccountId: 'L1', accountId: 'B' });
+      const group = makeGroup({ id: 'L1:g1', originalId: 'g1', localAccountId: 'L1', accountId: 'A', members: { c1: true, 'urn:uuid:ben': true } });
+      useContactStore.setState({ contacts: [byId, byUid, otherLogin, otherAccount, group] });
+      expect(useContactStore.getState().getGroupMembers('L1:g1').map((m) => m.id)).toEqual(['L1:c1', 'L1:c2']);
+    });
+
     it('should exclude members with false value', () => {
       const m1 = makeContact({ id: 'm1' });
       const m2 = makeContact({ id: 'm2' });
       const group = makeGroup({ id: 'g1', members: { m1: true, m2: false } });
       useContactStore.setState({ contacts: [m1, m2, group] });
       expect(useContactStore.getState().getGroupMembers('g1')).toHaveLength(1);
+    });
+  });
+
+  // Groups from CardDAV clients and migrated distribution lists name members
+  // by a mailto: address instead of a card uid (#1971).
+  describe('group members named by address', () => {
+    const alice = makeContact({ id: 'm1', uid: 'urn:uuid:a', name: { components: [{ kind: 'given', value: 'Alice' }], isOrdered: true }, emails: { e0: { address: 'alice@example.com' } } });
+    const group = makeGroup({
+      id: 'g1',
+      members: { 'urn:uuid:a': true, 'mailto:bob@example.com': true, 'mailto:ALICE@example.com': true, 'mailto:carol%2Bteam@example.com': true, 'mailto:gone@example.com': false },
+    });
+
+    it('lists the addresses no card member has', () => {
+      useContactStore.setState({ contacts: [alice, group] });
+      expect(useContactStore.getState().getGroupAddressMembers('g1')).toEqual(['bob@example.com', 'carol+team@example.com']);
+    });
+
+    it('mails and counts them with the card members', () => {
+      useContactStore.setState({ contacts: [alice, group] });
+      expect(useContactStore.getState().getGroupRecipients('g1')).toEqual([
+        { name: 'Alice', email: 'alice@example.com' },
+        { email: 'bob@example.com' },
+        { email: 'carol+team@example.com' },
+      ]);
+      expect(useContactStore.getState().getAutocomplete('Team')).toEqual([{ name: 'Team', email: '', group: { id: 'g1', memberCount: 3 } }]);
+    });
+
+    it('offers a group of addresses only', () => {
+      useContactStore.setState({ contacts: [makeGroup({ id: 'g2', members: { 'mailto:bob@example.com': true } })] });
+      expect(useContactStore.getState().getAutocomplete('Team')).toEqual([{ name: 'Team', email: '', group: { id: 'g2', memberCount: 1 } }]);
     });
   });
 

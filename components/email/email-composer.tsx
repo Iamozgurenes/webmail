@@ -56,6 +56,7 @@ import { useRouter } from "@/i18n/navigation";
 import { TagPicker } from "./tag-picker";
 import { KEYWORD_PREFIX, getEmailTagIds } from "@/lib/thread-utils";
 import { tagScopeOf } from "@/hooks/use-account-tags";
+import { ComposerPluginFormatButtons, useFormatToolbarActions } from "@/components/email/composer-toolbar-menu";
 import { ComposerPluginMenuItems, ComposerPluginToolbarButtons, ComposerToolbarMenu, ComposerToolbarMenuItem, ComposerToolbarMenuCheckItem } from "@/components/email/composer-toolbar-menu";
 import { ComposerHeaderPluginActions } from "@/components/email/composer-header-plugin-actions";
 import { ComposerToolbarMenuRadioItem } from "@/components/email/composer-toolbar-menu";
@@ -85,7 +86,7 @@ import { isFilePreviewable } from "@/lib/file-preview";
 import { saveBlobAs } from "@/lib/download-guard";
 import { isEditableEventTarget } from "@/lib/keyboard";
 import { isSingleKeyShortcutOff } from "@/lib/single-key-shortcuts";
-import { markReplyQuoteHeader, userTextEnd } from "@/components/email/reply-quote-collapse";
+import { markForwardHeader, markReplyQuoteHeader, userTextEnd } from "@/components/email/reply-quote-collapse";
 import { attachmentIcon } from "@/components/email/attachment-chips";
 import { attachmentsForDisplay } from "@/lib/compose/attachment-order";
 import { RenameAttachmentDialog } from "@/components/email/rename-attachment-dialog";
@@ -108,6 +109,7 @@ import { useIdentityStore } from "@/stores/identity-store";
 import { useProMultiAccountIdentities, stripCrossAccountIdentityPrefix } from "@/hooks/use-pro-multi-account-identities";
 import { useAccountStore } from "@/stores/account-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { useCvdColor } from "@/hooks/use-cvd-color";
 import { useThemeStore } from "@/stores/theme-store";
 import { ComposerPanelButton, ComposerPanelHead, ComposerPanelToggle, ComposerPluginSidebar, isPanelOpen, useComposerSidebars } from "./composer-plugin-sidebars";
 import { dragKindFromTypes } from "@/components/pro/pro-shell-drop";
@@ -130,7 +132,7 @@ import { appPath, buildSettingsPath } from "@/lib/deep-links";
 import type { FileNode, Identity, Mailbox } from "@/lib/jmap/types";
 import { replyAccountMismatch, resolveComposerFrom } from "@/lib/composer-identity";
 import { accountRowText } from "@/lib/account-utils";
-import { useContactStore, getContactDisplayName, getContactPrimaryEmail } from "@/stores/contact-store";
+import { useContactStore } from "@/stores/contact-store";
 import { renderTemplateWithPlugins, notifyTemplateApplied } from "@/stores/template-store";
 import { useTemplateSources } from "@/hooks/use-template-sources";
 import { personalTemplatesFor } from "@/lib/templates/personal-templates";
@@ -173,7 +175,7 @@ import {
   rewriteCidImagesForEditor,
   replaceInlineImagePlaceholders,
   collectInlineImageCids,
-  sniffImageMime,
+  inlineImageDataUrl,
   formatRecipient,
   parseRecipient,
   parseRecipientList,
@@ -1055,9 +1057,12 @@ export function EmailComposer({
     const quoteRemoteAllowed = !remoteContentHeldBack() && !remoteContentHeldBack(replyTo?.accountId)
       && (externalContentPolicy === 'allow' || (!!from?.email && isSenderTrusted(from.email)));
 
+    // A reply's attribution folds with the quote (data-reply-quote-start); a
+    // forward's header only gets a marker (data-forward-header) so whoever
+    // reads the sent message can tell where the forwarded part starts.
     const replyHeader = (html: string) => mode === 'reply' || mode === 'replyAll'
       ? markReplyQuoteHeader(html)
-      : html;
+      : mode === 'forward' ? markForwardHeader(html) : html;
 
     // Plugin override (resolved at composer open via onBuildQuoteHeader).
     if (replyTo.quoteHeaderHtml !== undefined && (mode === 'reply' || mode === 'replyAll' || mode === 'forward')) {
@@ -1102,7 +1107,7 @@ export function EmailComposer({
     if (replyTo.body) {
       const escapedOriginal = replyTo.body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
       if (mode === 'forward') {
-        return `${head}<br><br>${tQuote('forwarded_separator')}<br>${tQuote('from_label')}: ${escapeHtml(fromStrFull)}<br>${tQuote('date_label')}: ${escapeHtml(date)}<br>${tQuote('subject_label')}: ${escapeHtml(replyTo.subject || '')}<br>${forwardLinesHtml}<br>${escapedOriginal}`;
+        return `${head}<br><br>${replyHeader(`<p>${tQuote('forwarded_separator')}<br>${tQuote('from_label')}: ${escapeHtml(fromStrFull)}<br>${tQuote('date_label')}: ${escapeHtml(date)}<br>${tQuote('subject_label')}: ${escapeHtml(replyTo.subject || '')}<br>${forwardLinesHtml}</p>`)}${escapedOriginal}`;
       } else if (mode === 'reply' || mode === 'replyAll') {
         return `${head}<br><br>${replyHeader(`<p>${tQuote('reply_line', { date: escapeHtml(date), from: escapeHtml(fromStrFull) })}<br></p>`)}<blockquote style="margin:0 0 0 0.8ex;border-left:2px solid #ccc;padding-left:1ex">${escapedOriginal}</blockquote>`;
       }
@@ -1511,6 +1516,8 @@ export function EmailComposer({
   const sendingAccount = multiAccountIdentities.enabled
     ? accountEntries.find((a) => a.id === composingAccountId)
     : undefined;
+  // The account's dot, in the colour-blind-safe palette when that is on (#1968).
+  const accountDotColor = useCvdColor();
   // What the header calls it. A re-opened draft is in "compose" mode; a reply
   // draft is still a reply (compose-p3-6).
   const titleMode: 'compose' | 'reply' | 'replyAll' | 'forward' = replyKindSwitched ?? (mode !== 'compose'
@@ -2037,22 +2044,12 @@ export function EmailComposer({
             ? await originClient.fetchBlobArrayBuffer(att.blobId, att.name || 'inline', att.type, originOwner)
             : await originClient.fetchBlobArrayBuffer(att.blobId, att.name || 'inline', att.type);
           if (cancelled) return;
-          // Trust a declared image/* type; otherwise sniff the magic bytes so
-          // an octet-stream-embedded image still gets a renderable data URL
-          // and, on send, is re-attached with a correct image/* type that
-          // stricter clients (Thunderbird) will display.
-          const imageType = (att.type || '').startsWith('image/')
-            ? att.type
-            : sniffImageMime(new Uint8Array(buffer));
+          // The sniffed type also goes out on send: stricter clients
+          // (Thunderbird) only show an image/* part.
+          const image = await inlineImageDataUrl(buffer, att.type);
           // Not an image at all - leave it alone rather than inlining it.
-          if (!imageType) continue;
-          const blob = new Blob([buffer], { type: imageType });
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(blob);
-          });
+          if (!image) continue;
+          const { dataUrl, type: imageType } = image;
           if (cancelled) return;
           const entry = inlineImagesRef.current.find((e) => e.cid === att.cid);
           if (entry) {
@@ -2127,7 +2124,7 @@ export function EmailComposer({
     bodyCarriesSignature;
 
   const getAutocomplete = useContactStore((s) => s.getAutocomplete);
-  const getGroupMembers = useContactStore((s) => s.getGroupMembers);
+  const getGroupRecipients = useContactStore((s) => s.getGroupRecipients);
   const searchRecipients = useContactStore((s) => s.searchRecipients);
   // Whether a Sent mailbox is known so the on-demand server search is worth
   // offering (falls back to hiding the "search the server" row otherwise).
@@ -2238,6 +2235,13 @@ export function EmailComposer({
     uneditedRef.current = false;
     setFirstEditSeen(true);
   }, []);
+  // A <select> fires input and then change, in two dispatches. A render after
+  // input puts the controlled select's old value back before its onChange
+  // reads it, so the first From pick was lost (#1942). Its change counts.
+  const markEditedOnInput = useCallback((e: React.FormEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).tagName === 'SELECT') return;
+    markEdited();
+  }, [markEdited]);
   // A renamed attachment changes no count: it is an edit of its own.
   const attachmentRenamedRef = useRef(false);
   const isDirtyRef = useRef(false);
@@ -2752,16 +2756,7 @@ export function EmailComposer({
       // Insert the group as a single chip carrying a snapshot of its members
       // (deduped, members without an address skipped). The chip is expanded
       // into the members when the message is sent or saved as a draft.
-      const seen = new Set<string>();
-      const members: Array<{ name?: string; email: string }> = [];
-      for (const m of getGroupMembers(suggestion.group.id)) {
-        const email = getContactPrimaryEmail(m).trim();
-        const key = email.toLowerCase();
-        if (!email || seen.has(key)) continue;
-        seen.add(key);
-        const name = getContactDisplayName(m);
-        members.push({ name: name && name !== email ? name : undefined, email });
-      }
+      const members = getGroupRecipients(suggestion.group.id);
       if (members.length > 0) {
         setter(prev => [...prev, { name: suggestion.name, email: '', group: { members } }]);
       }
@@ -4202,6 +4197,7 @@ export function EmailComposer({
   pluginComposerIdRef.current = pluginComposerId;
   const sendMenuContext = useCallback(() => ({ draft: draftSnapshotRef.current(), composerId: pluginComposerIdRef.current }), []);
   const composerActionContext = useCallback(() => ({ composerId: pluginComposerIdRef.current }), []);
+  const formatToolbarActions = useFormatToolbarActions('composer-format-actions', composerActionContext);
 
   // Trigger auto-save when content changes (only if user modified something)
   useEffect(() => {
@@ -5823,7 +5819,7 @@ export function EmailComposer({
       onKeyDownCapture={handleComposerKeyDown}
       // Bubble phase, in the same batch as the field's own onChange. A state
       // change in the capture phase renders first and puts the old value back.
-      onInput={markEdited}
+      onInput={markEditedOnInput}
       onChange={markEdited}
       onPaste={markEdited}
       onCut={markEdited}
@@ -6003,7 +5999,7 @@ export function EmailComposer({
                   <span
                     aria-hidden="true"
                     className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: sendingAccount.avatarColor }}
+                    style={{ backgroundColor: accountDotColor(sendingAccount.avatarColor) }}
                   />
                   <span aria-hidden="true" className="truncate" dir="auto">{accountNameOf(sendingAccount.id)}</span>
                   <span className="sr-only">{t('from_account', { name: accountNameOf(sendingAccount.id) })}</span>
@@ -6488,6 +6484,7 @@ export function EmailComposer({
               spellcheck={proofreading.browserSpellcheck}
               lang={textLang}
               textCheck={proofreading.editorHandlers}
+              extraActions={formatToolbarActions}
             />
           </div>
         )}
@@ -6796,6 +6793,14 @@ export function EmailComposer({
               >
                 <Type className="w-4 h-4" />
               </Button>
+            )}
+            {/* Plugins' formatting buttons, here while the toolbar is folded away. */}
+            {!plainTextMode && (mvWindow || phoneLayout) && !(mvWindow ? mvShowFormatting : dockCompact ? showDockFormatting : showFormattingOnMobile) && (
+              <ComposerPluginFormatButtons
+                surface="composer-format-actions"
+                context={composerActionContext}
+                className={!mvWindow && !dockCompact ? "md:hidden" : undefined}
+              />
             )}
             {templatesEnabled && (
               <ComposerToolbarMenu icon={LayoutTemplate} label={t('templates_menu')} testId="composer-templates-menu">

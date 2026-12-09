@@ -79,6 +79,19 @@
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
+    "web_app": {
+      "entry_title": "Zadajte kód z prehliadača",
+      "code_label": "Kód",
+      "continue": "Pokračovať",
+      "cancel": "Zrušiť",
+      "start_again": "Začať znova",
+      "wrong_code": "Nesprávny kód. {count, plural, one {Zostáva # pokus} few {Zostávajú # pokusy} many {Zostáva # pokusu} other {Zostáva # pokusov}}.",
+      "not_ready": "Najprv dokončite prihlásenie v prehliadači.",
+      "failed": "Prihlásenie zlyhalo. Skúste to znova.",
+      "expired": "Platnosť tohto prihlásenia vypršala.",
+      "display_title": "Zadajte tento kód v aplikácii {app}",
+      "display_warning": "Zadajte ho len v aplikácii {app} na tomto zariadení. Tento kód nikdy nikomu nedávajte."
+    },
     "oauth_completing": "Dokončovanie prihlásenia...",
     "oauth_error": {
       "title": "Overenie zlyhalo",
@@ -216,6 +229,7 @@
     "show_fewer_tags": "Zobraziť menej",
     "folders": "Priečinky",
     "your_folders": "Vaše priečinky",
+    "favorites": "Obľúbené",
     "create_folder": "Vytvoriť priečinok",
     "show_more": "Viac",
     "show_fewer": "Menej",
@@ -227,6 +241,8 @@
     "mail": "Pošta",
     "nav_label": "Navigácia",
     "add_app": "Aplikácie",
+    "more_apps": "Viac",
+    "more_apps_marked": "Viac, s novými položkami",
     "scheduled": "Naplánované",
     "unified_all_unread": "Všetky neprečítané",
     "unified_all_starred": "Všetky s hviezdičkou",
@@ -554,6 +570,7 @@
     "read": "Prečítané",
     "move": "Presunúť",
     "print": "Tlačiť",
+    "print_all": "Vytlačiť všetko",
     "view_source": "Zobraziť zdrojový kód",
     "fullscreen": "Celá obrazovka",
     "exit_fullscreen": "Ukončiť režim celej obrazovky",
@@ -1288,6 +1305,7 @@
       "link_address": "Adresa odkazu",
       "link_text": "Text",
       "link_invalid": "Adresa nesmie obsahovať medzery",
+      "link_unsupported": "Táto adresa nemôže byť odkazom. Pri súbore alebo sieťovom priečinku napíšte cestu ako text.",
       "table": "Tabuľka",
       "format_painter": "Kopírovať formát",
       "clear_formatting": "Vymazať formátovanie",
@@ -1550,8 +1568,7 @@
     "edit_as_html": "Upraviť ako HTML",
     "edit_formatted": "Späť do editora s formátovaním",
     "html_source_label": "Podpis ako HTML",
-    "signature_size": "Využitých {bytes} z {max} bajtov",
-    "signature_too_long": "Pre server príliš dlhý ({bytes} z {max} bajtov). Skráťte ho."
+    "signature_refused": "Server taký dlhý podpis neprijal ({bytes} bajtov). Skráťte ho."
   },
   "retention_notice": {
     "line": "Správy tu sa vymažú {count, plural, one {# deň} few {# dni} many {# dňa} other {# dní}} po presunutí sem."
@@ -2281,6 +2298,10 @@
       "always_light_mode": {
         "label": "Vždy zobrazovať e-maily v svetlom režime",
         "description": "Zobrazovať e-maily aj text, ktorý píšete, na svetlom pozadí, aj keď je aplikácia v tmavom režime"
+      },
+      "always_collapse_quotes": {
+        "label": "Vždy zbaliť citovaný text",
+        "description": "Skryje citovaný text za •••, aj keď za ním nasleduje odpoveď alebo podpis. Ak je vypnuté, zbalí sa len citácia na konci správy."
       },
       "external_content": {
         "label": "Externý obsah",
@@ -3541,8 +3562,9 @@
       },
       "reading_width": {
         "label": "Šírka čítania",
-        "description": "Obmedzí riadky v správach na približne 80 znakov, aby oči nemuseli prechádzať veľké vzdialenosti.",
+        "description": "Nenechá správy roztiahnuť sa cez širokú obrazovku, aby oči nemuseli prechádzať veľké vzdialenosti.",
         "full": "Plná šírka",
+        "centered": "Na stred",
         "comfortable": "Približne 80 znakov"
       },
       "reading_mask": {
@@ -4208,6 +4230,8 @@
     "hide_shared_account": "Skryť z bočného panela",
     "move_shared_account_up": "Posunúť nahor",
     "move_shared_account_down": "Posunúť nadol",
+    "add_to_favorites": "Pridať do obľúbených",
+    "remove_from_favorites": "Odstrániť z obľúbených",
     "mute_notifications": "Stlmiť upozornenia",
     "unmute_notifications": "Zapnúť upozornenia",
     "mute_account_notifications": "Stlmiť upozornenia tohto účtu",
@@ -4435,6 +4459,8 @@
       "description": "Podpis vašej organizácie zobrazuje tieto údaje. Vyplňte ich raz; používa ich každá adresa, z ktorej odosielate.",
       "preview": "Váš podpis",
       "fields": {
+        "name_prefix": "Titul pred menom",
+        "name_suffix": "Titul za menom",
         "title": "Pozícia",
         "department": "Oddelenie",
         "phone": "Telefón",
@@ -5223,6 +5249,12 @@
       "this_event": "Iba túto udalosť",
       "this_and_future": "Túto a všetky nasledujúce udalosti",
       "all_events": "Všetky udalosti",
+      "edit_task_title": "Upraviť opakujúcu sa úlohu",
+      "delete_task_question": "Odstrániť opakujúcu sa úlohu?",
+      "task_description": "Toto je opakujúca sa úloha. Ktoré úlohy chcete upraviť?",
+      "this_task": "Iba túto úlohu",
+      "this_and_future_tasks": "Túto a nasledujúce úlohy",
+      "all_tasks": "Všetky úlohy",
       "cancel": "Zrušiť",
       "save": "Uložiť",
       "delete": "Odstrániť",
@@ -5776,6 +5808,11 @@
     "menu": "Vytvoriť udalosť…",
     "link_line": "E-mail: {link}"
   },
+  "save_as_template": {
+    "read_failed": "Správu sa nepodarilo prečítať. Skúste to znova.",
+    "images_dropped": "{count, plural, one {Jeden obrázok sa nepodarilo načítať a bol vynechaný.} few {# obrázky sa nepodarilo načítať a boli vynechané.} other {# obrázkov sa nepodarilo načítať a boli vynechané.}}",
+    "too_large_to_sync": "Táto šablóna je väčšia ako 8 KB, ktoré server ukladá na jednu šablónu, takže zostane iba v tomto prehliadači."
+  },
   "free_busy_share": {
     "button": "Zdieľať môj voľný čas so skupinou {group}",
     "already": "Váš voľný čas je zdieľaný so skupinou {group}",
@@ -6035,6 +6072,19 @@
     "stop_sharing_confirm": "Prestať zdieľať",
     "stopped_sharing": "{name} už nemá prístup k {item}",
     "stop_sharing_failed": "Zdieľanie {item} sa nepodarilo zrušiť"
+  },
+  "saved_searches": {
+    "title": "Uložené vyhľadávania",
+    "save": "Uložiť vyhľadávanie",
+    "update": "Aktualizovať uložené vyhľadávanie",
+    "name": "Názov vyhľadávania",
+    "rename": "Premenovať uložené vyhľadávanie",
+    "rename_item": "Premenovať…",
+    "delete": "Odstrániť uložené vyhľadávanie",
+    "confirm_delete": "Odstrániť uložené vyhľadávanie „{name}“?",
+    "actions": "Akcie pre {name}",
+    "plugin_filter": "Ak chcete uložiť toto vyhľadávanie, odstráňte filter doplnku.",
+    "account_scope": "Ak chcete uložiť vyhľadávanie, otvorte priečinok v aktívnom poštovom účte."
   },
   "advanced_search": {
     "title": "Pokročilé hľadanie",
@@ -7466,6 +7516,12 @@
     "message_list": "Zoznam správ",
     "reading_pane": "Tabla na čítanie",
     "name_unread": "{name}, Neprečítané: {count}",
+    "name_count": "{name}, {count}",
+    "app_signed_out": "Odhlásené z {name}",
+    "app_offline": "Žiadne spojenie s {name}",
+    "app_unknown": "Počet z {name} neznámy",
+    "app_silent": "Žiadna odpoveď od {name}",
+    "app_sign_in": "Prihlásiť sa na novej karte",
     "expand_folder": "Rozbaliť {name}",
     "collapse_folder": "Zbaliť {name}",
     "resize_sidebar": "Zmeniť veľkosť bočného panela",
@@ -7529,6 +7585,7 @@
     "close": "Zavrieť",
     "unread": "Neprečítané",
     "unread_count": "Neprečítané: {count}",
+    "dismiss": "Zavrieť",
     "level_error": "Chyba",
     "level_warning": "Varovanie"
   },
@@ -8064,7 +8121,11 @@
       "use_label": "Podpis",
       "own": "Vlastný podpis",
       "same_as": "Rovnaký ako {address}",
-      "shared_note": "Používa podpis adresy {address}. Upravte ho tam."
+      "shared_note": "Používa podpis adresy {address}. Upravte ho tam.",
+      "edit": "Upraviť",
+      "done": "Hotovo",
+      "filter": "Filtrovať adresy",
+      "empty": "Bez podpisu"
     },
     "search": {
       "addresses": "identita identity alias odosielateľ adresa odosielateľa adresa od identity sender",
@@ -8720,5 +8781,242 @@
   "admin_access": {
     "label": "Superpoužívatelia tohto servera môžu otvoriť administráciu",
     "help": "Superpoužívatelia tohto servera sa prihlasujú do administrácie bez hesla správcu, rovnako ako tí z hlavného servera JMAP. Zapnite to len pre server, ktorý sami prevádzkujete."
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "Používatelia",
+        "extensions": "Rozšírenia",
+        "system": "Systém"
+      },
+      "labels": {
+        "dashboard": "Prehľad",
+        "settings": "Server",
+        "auth": "Overovanie",
+        "branding": "Vizuálna identita",
+        "policy": "Funkcie a nastavenia",
+        "organisation": "Domény a skupiny",
+        "org-signatures": "Podpisy",
+        "org-templates": "Šablóny",
+        "org-security": "Zabezpečenie",
+        "org-sharing": "Zdieľanie",
+        "org-labels": "Klasifikácia",
+        "org-proofreading": "Korektúra",
+        "org-team-mailboxes": "Tímové schránky",
+        "org-calendars": "Kalendáre",
+        "org-notices": "Oznámenia",
+        "org-devices": "Zariadenia",
+        "plugins": "Doplnky",
+        "themes": "Motívy",
+        "marketplace": "Marketplace",
+        "version": "Aktualizácie",
+        "telemetry": "Štatistiky použitia",
+        "monitoring": "Monitorovanie",
+        "logs": "Záznam auditu"
+      },
+      "descriptions": {
+        "dashboard": "Čo beží v tejto inštancii Bulwark a čo si vyžaduje pozornosť",
+        "settings": "Ako sa táto inštancia Bulwark pripája a čo ponúka prihlasovacia stránka",
+        "auth": "OAuth, jednotné prihlásenie, prístup správcu a zabezpečenie relácií",
+        "branding": "Logá, farby a údaje o firme, v prípade potreby pre každú doménu zvlášť",
+        "policy": "Aké funkcie používatelia dostanú, ktoré nastavenia môžu meniť a s čím začínajú, pre všetkých alebo pre jednu doménu či skupinu",
+        "organisation": "Vlastné nastavenia pre vybrané domény alebo skupiny, prehľad toho, čo platí pre používateľa, a celá politika v jednom súbore",
+        "org-signatures": "Podpis a právne upozornenie, ktoré obsahuje každá správa",
+        "org-templates": "Šablóny, ktoré si môže vybrať každý používateľ, a čo si používatelia môžu ponechať vlastné",
+        "org-security": "Upozornenia na poštu zvonka a mimo organizácie, hlásenia phishingu, časy odhlásenia a pripojenia navonok",
+        "org-sharing": "Štítky v zdieľaných schránkach, zástupcovia a obnovenie odstránených položiek",
+        "org-labels": "Označenia ako Interné alebo Dôverné, ktoré používatelia vyberajú pri písaní a ktoré prídu spolu so správou",
+        "org-proofreading": "Kontrola pravopisu a gramatiky počas písania: povinná, vypnutá alebo podľa voľby používateľa",
+        "org-team-mailboxes": "Poznámky a priraďovanie v schránkach, ktoré zdieľa skupina",
+        "org-calendars": "Firemné kalendáre, ktoré vidí každý používateľ, zdieľanie voľna/obsadenosti a neprítomnosť v kalendári",
+        "org-notices": "Oznámenie vo všetkých aplikáciách a ako dlho Kôš a Spam uchovávajú poštu",
+        "org-devices": "Čo môžu používatelia ukladať, tlačiť alebo uchovávať na svojich zariadeniach",
+        "plugins": "Doplnky nainštalované pre všetkých používateľov a čo si používatelia môžu nainštalovať sami",
+        "themes": "Motívy nainštalované pre všetkých používateľov, predvolené hodnoty a čo si používatelia môžu vybrať",
+        "marketplace": "Doplnky a motívy z katalógu rozšírení",
+        "version": "Spustená verzia a kontrola aktualizácií každú hodinu",
+        "telemetry": "Anonymný denný signál, vypnutý, kým ho nezapnete",
+        "monitoring": "Hlásenia chýb, metriky, kontroly stavu a trasovanie pre vaše vlastné nástroje",
+        "logs": "Kto čo zmenil v tomto paneli a kedy"
+      },
+      "sections": {
+        "settings": {
+          "general": "Všeobecné",
+          "login": "Prihlasovacia stránka",
+          "servers": "Servery JMAP",
+          "wopi": "Úprava dokumentov",
+          "bimi": "Logá značiek",
+          "sender-check": "Kontrola odosielateľa",
+          "logging": "Protokolovanie",
+          "sync": "Synchronizácia nastavení"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "Jednotné prihlásenie",
+          "admin-access": "Prístup správcu",
+          "session": "Relácia a zabezpečenie"
+        },
+        "branding": {
+          "scope": "Rozsah",
+          "images": "Obrázky a logá",
+          "fonts": "Písma",
+          "pwa": "Progressive Web App",
+          "company": "Údaje o firme"
+        },
+        "policy": {
+          "features": "Funkcie",
+          "push-relays": "Push relé",
+          "recipient-directory": "Adresár príjemcov",
+          "sidebar-apps": "Predvolené aplikácie bočného panela",
+          "restrictions": "Uzamknuté nastavenia"
+        },
+        "organisation": {
+          "scopes": "Domény a skupiny",
+          "effective": "Platná politika",
+          "policy-file": "Súbor politiky"
+        },
+        "org-signatures": {
+          "signature": "Podpis",
+          "details": "Údaje používateľa",
+          "disclaimer": "Právne upozornenie"
+        },
+        "org-templates": {
+          "library": "Šablóny organizácie",
+          "user-templates": "Osobné a tímové šablóny",
+          "vacation-templates": "Odpovede v neprítomnosti"
+        },
+        "org-security": {
+          "external": "Externá pošta",
+          "phishing": "Hlásenia phishingu",
+          "sessions": "Relácie",
+          "third-party": "Prenos k tretím stranám"
+        },
+        "org-sharing": {
+          "shared-tags": "Zdieľané štítky",
+          "delegates": "Zástupcovia",
+          "recovery": "Obnovenie odstránených položiek"
+        },
+        "org-labels": {
+          "labels": "Klasifikačné označenia"
+        },
+        "org-proofreading": {
+          "proofreading": "Korektúra"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "Tímové schránky"
+        },
+        "org-calendars": {
+          "company-calendars": "Firemné kalendáre",
+          "free-busy": "Zdieľanie voľna/obsadenosti",
+          "out-of-office": "Neprítomnosť"
+        },
+        "org-notices": {
+          "announcement": "Oznámenie",
+          "retention": "Kôš a Spam"
+        },
+        "org-devices": {
+          "devices": "Sťahovanie, tlač a oznámenia",
+          "offline": "Režim offline",
+          "registered": "Registrované zariadenia"
+        },
+        "plugins": {
+          "policy": "Doplnky pre používateľov",
+          "approvals": "Žiadosti o schválenie",
+          "installed": "Nainštalované doplnky"
+        },
+        "themes": {
+          "installed": "Nainštalované motívy",
+          "policy": "Pravidlá motívov",
+          "offered": "Ponúkané používateľom"
+        },
+        "version": {
+          "status": "Stav",
+          "schedule": "Plán",
+          "source": "Zdroj"
+        },
+        "telemetry": {
+          "status": "Stav",
+          "accounts": "Aktivita účtov",
+          "endpoint": "Koncový bod",
+          "payload": "Ukážka údajov"
+        },
+        "monitoring": {
+          "errors": "Hlásenie chýb",
+          "errors-today": "Chyby dnes",
+          "metrics": "Metriky",
+          "health": "Kontroly stavu",
+          "tracing": "Trasovanie"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "Zmeniť heslo",
+      "sign_out": "Odhlásiť sa z administrácie",
+      "no_results": "Žiadne výsledky",
+      "read_only_title": "Konfigurácia je iba na čítanie",
+      "read_only_body": "Je nastavené ADMIN_CONFIG_READONLY, takže nastavenia si tu môžete prezrieť, ale zmeny nemôžete uložiť. Meňte ich namiesto toho v pripojených konfiguračných súboroch alebo v prostredí.",
+      "pending_approvals": "{count, plural, one {# doplnok čaká na schválenie} few {# doplnky čakajú na schválenie} many {# doplnku čaká na schválenie} other {# doplnkov čaká na schválenie}}",
+      "loading_panel": "Načítava sa administrácia…",
+      "auth_failed": "Overenie správcu zlyhalo"
+    },
+    "common": {
+      "revert": "Obnoviť predvolené",
+      "source_env": "Nastavené v prostredí",
+      "source_admin": "Nastavené v tomto paneli",
+      "on": "Zapnuté",
+      "off": "Vypnuté",
+      "unsaved_changes": "Neuložené zmeny",
+      "discard": "Zahodiť",
+      "save_changes": "Uložiť zmeny"
+    },
+    "dashboard": {
+      "warning_session_secret": "SESSION_SECRET nie je nastavený alebo používa predvolenú hodnotu. Relácie nie sú bezpečné.",
+      "warning_admin_password": "ADMIN_PASSWORD je stále nastavené v premenných prostredia. Odstráňte ho, hash je už bezpečne uložený.",
+      "accounts": "Účty",
+      "active_this_week": "Aktívne tento týždeň: {count}",
+      "plugins": "Doplnky",
+      "awaiting_approval": "Čaká na schválenie: {count}",
+      "themes": "Motívy",
+      "version": "Verzia",
+      "up_to_date": "Aktuálna",
+      "update_available": "K dispozícii je v{version}",
+      "server": "Server",
+      "application": "Aplikácia",
+      "storage": "Úložisko",
+      "storage_local": "Lokálne súbory na tomto serveri",
+      "storage_unreachable": "Zdieľané úložisko, nedostupné",
+      "storage_shared": "{count, plural, one {Zdieľané úložisko, # inštancia sa ohlásila za poslednú minútu} few {Zdieľané úložisko, # inštancie sa ohlásili za poslednú minútu} many {Zdieľané úložisko, # inštancie sa ohlásilo za poslednú minútu} other {Zdieľané úložisko, # inštancií sa ohlásilo za poslednú minútu}}",
+      "jmap_server": "Server JMAP",
+      "last_login": "Posledné prihlásenie správcu",
+      "never": "Nikdy",
+      "settings_sync": "Synchronizácia nastavení",
+      "settings_sync_description": "Synchronizovať nastavenia používateľov medzi zariadeniami",
+      "oauth": "OAuth",
+      "oauth_description": "Poskytovateľ overovania OAuth",
+      "stalwart": "Integrácia so Stalwart",
+      "stalwart_description": "Funkcie poštového servera Stalwart",
+      "recent_activity": "Nedávna aktivita",
+      "no_activity": "Zatiaľ nie je zaznamenaná žiadna aktivita",
+      "all_entries": "Všetky záznamy"
+    },
+    "org": {
+      "applies_to": "Platí pre",
+      "everyone": "Všetci",
+      "manage_scopes": "Spravovať domény a skupiny",
+      "scope_note": "Zmeny tu platia len pre {scope}. Nastavenia, ktoré tento rozsah nemení, sa preberajú z rozsahu Všetci.",
+      "matches_nobody": "zatiaľ nezahŕňa nikoho",
+      "everyone_value": "Všetci:",
+      "inherited_value": "Z rozsahu Všetci:",
+      "use_everyone": "Použiť hodnotu z rozsahu Všetci",
+      "lock": "Uzamknúť",
+      "hide": "Skryť",
+      "restriction_hidden": "skryté",
+      "restriction_locked": "uzamknuté",
+      "restriction_limited": "obmedzené na {values}",
+      "restriction_free": "vyberajú používatelia",
+      "loading": "Načítava sa",
+      "save": "Uložiť",
+      "save_note": "Používatelia dostanú zmenu do 15 minút"
+    }
   }
 }

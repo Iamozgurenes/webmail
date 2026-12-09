@@ -79,6 +79,19 @@
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
+    "web_app": {
+      "entry_title": "Sisesta brauseris kuvatud kood",
+      "code_label": "Kood",
+      "continue": "Jätka",
+      "cancel": "Tühista",
+      "start_again": "Alusta uuesti",
+      "wrong_code": "Vale kood. {count, plural, one {Jäänud # katse} other {Jäänud # katset}}.",
+      "not_ready": "Lõpeta esmalt sisselogimine brauseris.",
+      "failed": "Sisselogimine ebaõnnestus. Proovi uuesti.",
+      "expired": "See sisselogimine on aegunud.",
+      "display_title": "Sisesta see kood rakendusse {app}",
+      "display_warning": "Sisesta see ainult rakendusse {app} selles seadmes. Ära anna seda koodi kunagi kellelegi."
+    },
     "oauth_completing": "Sisselogimise lõpetamine...",
     "oauth_error": {
       "title": "Autentimine ebaõnnestus",
@@ -216,6 +229,7 @@
     "show_fewer_tags": "Näita vähem",
     "folders": "Kaustad",
     "your_folders": "Sinu kaustad",
+    "favorites": "Lemmikud",
     "create_folder": "Loo kaust",
     "show_more": "Rohkem",
     "show_fewer": "Vähem",
@@ -227,6 +241,8 @@
     "mail": "Kirjad",
     "nav_label": "Navigeerimine",
     "add_app": "Rakendused",
+    "more_apps": "Veel",
+    "more_apps_marked": "Veel, uute kirjetega",
     "scheduled": "Ajastatud",
     "unified_all_unread": "Kõik lugemata",
     "unified_all_starred": "Kõik tähega tähistatud",
@@ -554,6 +570,7 @@
     "read": "Loetud",
     "move": "Teisalda",
     "print": "Prindi",
+    "print_all": "Prindi kõik",
     "view_source": "Vaata lähtekoodi",
     "fullscreen": "Täisekraan",
     "exit_fullscreen": "Välju täisekraanist",
@@ -1288,6 +1305,7 @@
       "link_address": "Lingi aadress",
       "link_text": "Tekst",
       "link_invalid": "Aadressis ei tohi olla tühikuid",
+      "link_unsupported": "See aadress ei saa olla link. Faili või võrgukausta puhul kirjuta tee tekstina.",
       "table": "Tabel",
       "format_painter": "Vormingu kopeerimine",
       "clear_formatting": "Eemalda vormindus",
@@ -1550,8 +1568,7 @@
     "edit_as_html": "Muuda HTML-ina",
     "edit_formatted": "Tagasi vormindusega redaktorisse",
     "html_source_label": "Allkiri HTML-ina",
-    "signature_size": "Kasutatud {bytes} / {max} baiti",
-    "signature_too_long": "Serveri jaoks liiga pikk ({bytes} / {max} baiti). Tee lühemaks."
+    "signature_refused": "Server ei võtnud nii pikka allkirja vastu ({bytes} baiti). Tee see lühemaks."
   },
   "retention_notice": {
     "line": "Siin olevad kirjad kustutatakse {count, plural, one {# päev} other {# päeva}} pärast siia teisaldamist."
@@ -2281,6 +2298,10 @@
       "always_light_mode": {
         "label": "Kuva kirjad alati heledas režiimis",
         "description": "Näita kirju ja kirjutatavat teksti heledal taustal ka siis, kui rakendus on tumedas režiimis"
+      },
+      "always_collapse_quotes": {
+        "label": "Ahenda tsiteeritud tekst alati",
+        "description": "Peidab tsiteeritud teksti ••• taha ka siis, kui sellele järgneb vastus või allkiri. Kui see on välja lülitatud, ahendatakse ainult kirja lõpus olev tsitaat."
       },
       "external_content": {
         "label": "Väline sisu",
@@ -3541,8 +3562,9 @@
       },
       "reading_width": {
         "label": "Lugemislaius",
-        "description": "Hoiab kirjade read umbes 80 tähemärgi pikkused, et silmad ei peaks nii kaugele liikuma.",
+        "description": "Ei lase kirjadel laiale ekraanile laiali venida, et silmad ei peaks nii kaugele liikuma.",
         "full": "Täislaius",
+        "centered": "Keskel",
         "comfortable": "Umbes 80 tähemärki"
       },
       "reading_mask": {
@@ -4208,6 +4230,8 @@
     "hide_shared_account": "Peida külgribalt",
     "move_shared_account_up": "Liiguta üles",
     "move_shared_account_down": "Liiguta alla",
+    "add_to_favorites": "Lisa lemmikutesse",
+    "remove_from_favorites": "Eemalda lemmikutest",
     "mute_notifications": "Vaigista märguanded",
     "unmute_notifications": "Lõpeta märguannete vaigistus",
     "mute_account_notifications": "Vaigista selle konto märguanded",
@@ -4435,6 +4459,8 @@
       "description": "Sinu organisatsiooni allkiri näitab neid andmeid. Täida need üks kord; kõik aadressid, millelt saadad, kasutavad neid.",
       "preview": "Sinu allkiri",
       "fields": {
+        "name_prefix": "Tiitel nime ees",
+        "name_suffix": "Tiitel nime järel",
         "title": "Ametinimetus",
         "department": "Osakond",
         "phone": "Telefon",
@@ -5223,6 +5249,12 @@
       "this_event": "Ainult see sündmus",
       "this_and_future": "See ja järgnevad sündmused",
       "all_events": "Kõik sündmused",
+      "edit_task_title": "Muuda korduvat ülesannet",
+      "delete_task_question": "Kustuta korduv ülesanne?",
+      "task_description": "See on korduv ülesanne. Milliseid ülesandeid soovite muuta?",
+      "this_task": "Ainult see ülesanne",
+      "this_and_future_tasks": "See ja järgmised ülesanded",
+      "all_tasks": "Kõik ülesanded",
       "cancel": "Tühista",
       "save": "Salvesta",
       "delete": "Kustuta",
@@ -5776,6 +5808,11 @@
     "menu": "Loo sündmus…",
     "link_line": "E-kiri: {link}"
   },
+  "save_as_template": {
+    "read_failed": "Kirja ei õnnestunud lugeda. Proovige uuesti.",
+    "images_dropped": "{count, plural, one {Üht pilti ei õnnestunud laadida ja see jäeti välja.} other {# pilti ei õnnestunud laadida ja need jäeti välja.}}",
+    "too_large_to_sync": "See mall on suurem kui 8 KB, mida server ühe malli kohta hoiab, seega jääb see ainult sellesse brauserisse."
+  },
   "free_busy_share": {
     "button": "Jaga minu vaba/hõivatud aega grupiga {group}",
     "already": "Sinu vaba/hõivatud aeg on jagatud grupiga {group}",
@@ -6035,6 +6072,19 @@
     "stop_sharing_confirm": "Lõpeta jagamine",
     "stopped_sharing": "Kasutajal {name} pole enam ligipääsu üksusele {item}",
     "stop_sharing_failed": "{item} jagamist ei õnnestunud lõpetada"
+  },
+  "saved_searches": {
+    "title": "Salvestatud otsingud",
+    "save": "Salvesta otsing",
+    "update": "Uuenda salvestatud otsingut",
+    "name": "Otsingu nimi",
+    "rename": "Nimeta salvestatud otsing ümber",
+    "rename_item": "Nimeta ümber…",
+    "delete": "Kustuta salvestatud otsing",
+    "confirm_delete": "Kas kustutada salvestatud otsing „{name}“?",
+    "actions": "Toimingud: {name}",
+    "plugin_filter": "Selle otsingu salvestamiseks eemalda pistikprogrammi filter.",
+    "account_scope": "Otsingu salvestamiseks ava aktiivsel meilikontol mõni kaust."
   },
   "advanced_search": {
     "title": "Täpsem otsing",
@@ -7466,6 +7516,12 @@
     "message_list": "Kirjade loend",
     "reading_pane": "Lugemispaan",
     "name_unread": "{name}, Lugemata: {count}",
+    "name_count": "{name}, {count}",
+    "app_signed_out": "{name}: välja logitud",
+    "app_offline": "Ühendus puudub: {name}",
+    "app_unknown": "{name}: arv teadmata",
+    "app_silent": "{name} ei vasta",
+    "app_sign_in": "Logi sisse uuel vahekaardil",
     "expand_folder": "Laienda {name}",
     "collapse_folder": "Ahenda {name}",
     "resize_sidebar": "Muuda külgriba suurust",
@@ -7529,6 +7585,7 @@
     "close": "Sulge",
     "unread": "Lugemata",
     "unread_count": "{count} lugemata",
+    "dismiss": "Loobu",
     "level_error": "Viga",
     "level_warning": "Hoiatus"
   },
@@ -8064,7 +8121,11 @@
       "use_label": "Allkiri",
       "own": "Oma allkiri",
       "same_as": "Sama mis {address}",
-      "shared_note": "Kasutab aadressi {address} allkirja. Muutke seda seal."
+      "shared_note": "Kasutab aadressi {address} allkirja. Muutke seda seal.",
+      "edit": "Muuda",
+      "done": "Valmis",
+      "filter": "Filtreeri aadresse",
+      "empty": "Allkiri puudub"
     },
     "search": {
       "addresses": "identiteet identiteedid alias saatja saatja aadress saatja nimi identity alias sender",
@@ -8720,5 +8781,242 @@
   "admin_access": {
     "label": "Selle serveri superkasutajad võivad avada halduspaneeli",
     "help": "Selle serveri superkasutajad logivad halduspaneeli sisse ilma administraatori paroolita, nagu peamise JMAP-serveri superkasutajad. Lülita see sisse ainult serveri puhul, mida haldad ise."
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "Kasutajad",
+        "extensions": "Laiendused",
+        "system": "Süsteem"
+      },
+      "labels": {
+        "dashboard": "Ülevaade",
+        "settings": "Server",
+        "auth": "Autentimine",
+        "branding": "Kujundus",
+        "policy": "Funktsioonid ja seaded",
+        "organisation": "Domeenid ja grupid",
+        "org-signatures": "Allkirjad",
+        "org-templates": "Mallid",
+        "org-security": "Turvalisus",
+        "org-sharing": "Jagamine",
+        "org-labels": "Klassifikatsioon",
+        "org-proofreading": "Õigekirjakontroll",
+        "org-team-mailboxes": "Meeskonna postkastid",
+        "org-calendars": "Kalendrid",
+        "org-notices": "Teated",
+        "org-devices": "Seadmed",
+        "plugins": "Pistikprogrammid",
+        "themes": "Teemad",
+        "marketplace": "Turg",
+        "version": "Uuendused",
+        "telemetry": "Kasutusstatistika",
+        "monitoring": "Seire",
+        "logs": "Auditilogi"
+      },
+      "descriptions": {
+        "dashboard": "Mida see Bulwark käitab ja mis vajab tähelepanu",
+        "settings": "Kuidas see Bulwark ühendub ja mida sisselogimisleht pakub",
+        "auth": "OAuth, ühekordne sisselogimine, halduse ligipääs ja seansi turvalisus",
+        "branding": "Logod, värvid ja ettevõtte andmed, vajadusel domeeniti",
+        "policy": "Milliseid funktsioone kasutajad saavad, milliseid seadeid nad tohivad muuta ja millega nad alustavad, kõigile või ühele domeenile või grupile",
+        "organisation": "Anna mõnele domeenile või grupile oma seaded, vaata, mis kasutajale kehtib, ja hoia poliitikat ühes failis",
+        "org-signatures": "Allkiri ja õiguslik lahtiütlus, mis on igal kirjal",
+        "org-templates": "Mallid, mida iga kasutaja saab valida, ja mida kasutajad tohivad endale hoida",
+        "org-security": "Hoiatused organisatsiooniväliste saatjate ja adressaatidega kirjade kohta, õngitsusteated, väljalogimise ajad ja välisühendused",
+        "org-sharing": "Sildid jagatud postkastides, asendajad ja kustutatud üksuste taastamine",
+        "org-labels": "Märgised nagu Sisemine või Konfidentsiaalne, mille kasutajad kirjutades valivad ja mis jõuavad kirjaga kohale",
+        "org-proofreading": "Õigekirja- ja grammatikakontroll kirjutamise ajal: kohustuslik, väljas või kasutaja valikul",
+        "org-team-mailboxes": "Märkmed ja määramised postkastides, mida grupp jagab",
+        "org-calendars": "Ettevõtte kalendrid, mida kõik kasutajad näevad, vaba/hõivatud teabe jagamine ja eemalolek kalendris",
+        "org-notices": "Teadaanne kõigis rakendustes ja kui kaua Prügikast ja Rämpspost kirju hoiavad",
+        "org-devices": "Mida kasutajad tohivad oma seadmetes salvestada, printida või hoida",
+        "plugins": "Kõigile kasutajatele paigaldatud pistikprogrammid ja mida kasutajad tohivad ise paigaldada",
+        "themes": "Kõigile kasutajatele paigaldatud teemad, vaikeväärtused ja mida kasutajad tohivad valida",
+        "marketplace": "Pistikprogrammid ja teemad laienduste kataloogist",
+        "version": "Töötav versioon ja tunnipõhine uuenduste kontroll",
+        "telemetry": "Anonüümne igapäevane olekusignaal, väljas, kuni sa selle sisse lülitad",
+        "monitoring": "Veateated, mõõdikud, seisukontrollid ja jälitus sinu enda tööriistade jaoks",
+        "logs": "Kes mida selles halduspaneelis muutis ja millal"
+      },
+      "sections": {
+        "settings": {
+          "general": "Üldine",
+          "login": "Sisselogimisleht",
+          "servers": "JMAP-serverid",
+          "wopi": "Dokumentide muutmine",
+          "bimi": "Brändilogod",
+          "sender-check": "Saatja kontroll",
+          "logging": "Logimine",
+          "sync": "Seadete sünkroonimine"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "Ühekordne sisselogimine",
+          "admin-access": "Halduse ligipääs",
+          "session": "Seanss ja turvalisus"
+        },
+        "branding": {
+          "scope": "Ulatus",
+          "images": "Pildid ja logod",
+          "fonts": "Fondid",
+          "pwa": "Progressive Web App",
+          "company": "Ettevõtte andmed"
+        },
+        "policy": {
+          "features": "Funktsioonid",
+          "push-relays": "Push-releed",
+          "recipient-directory": "Adressaatide kataloog",
+          "sidebar-apps": "Külgriba vaikerakendused",
+          "restrictions": "Lukustatud seaded"
+        },
+        "organisation": {
+          "scopes": "Domeenid ja grupid",
+          "effective": "Kehtiv poliitika",
+          "policy-file": "Poliitikafail"
+        },
+        "org-signatures": {
+          "signature": "Allkiri",
+          "details": "Kasutaja andmed",
+          "disclaimer": "Lahtiütlus"
+        },
+        "org-templates": {
+          "library": "Organisatsiooni teek",
+          "user-templates": "Isiklikud ja meeskonna mallid",
+          "vacation-templates": "Puhkusevastaja vastused"
+        },
+        "org-security": {
+          "external": "Väline post",
+          "phishing": "Õngitsusteated",
+          "sessions": "Seansid",
+          "third-party": "Kolmandate osapoolte liiklus"
+        },
+        "org-sharing": {
+          "shared-tags": "Jagatud sildid",
+          "delegates": "Asendajad",
+          "recovery": "Taasta kustutatud üksused"
+        },
+        "org-labels": {
+          "labels": "Klassifikatsioonimärgised"
+        },
+        "org-proofreading": {
+          "proofreading": "Õigekirjakontroll"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "Meeskonna postkastid"
+        },
+        "org-calendars": {
+          "company-calendars": "Ettevõtte kalendrid",
+          "free-busy": "Vaba/hõivatud jagamine",
+          "out-of-office": "Eemalolek"
+        },
+        "org-notices": {
+          "announcement": "Teadaanne",
+          "retention": "Prügikast ja Rämpspost"
+        },
+        "org-devices": {
+          "devices": "Allalaadimised, printimine ja teavitused",
+          "offline": "Võrguühenduseta režiim",
+          "registered": "Registreeritud seadmed"
+        },
+        "plugins": {
+          "policy": "Pistikprogrammid kasutajatele",
+          "approvals": "Kinnitustaotlused",
+          "installed": "Paigaldatud pistikprogrammid"
+        },
+        "themes": {
+          "installed": "Paigaldatud teemad",
+          "policy": "Teemade poliitika",
+          "offered": "Kasutajatele pakutud"
+        },
+        "version": {
+          "status": "Olek",
+          "schedule": "Ajakava",
+          "source": "Allikas"
+        },
+        "telemetry": {
+          "status": "Olek",
+          "accounts": "Kontode tegevus",
+          "endpoint": "Lõpp-punkt",
+          "payload": "Andmete eelvaade"
+        },
+        "monitoring": {
+          "errors": "Veateated",
+          "errors-today": "Vead täna",
+          "metrics": "Mõõdikud",
+          "health": "Seisukontrollid",
+          "tracing": "Jälitus"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "Muuda parooli",
+      "sign_out": "Logi haldusest välja",
+      "no_results": "Vasteid pole",
+      "read_only_title": "Seadistus on kirjutuskaitstud",
+      "read_only_body": "ADMIN_CONFIG_READONLY on määratud, seega saad siin seadeid vaadata, kuid mitte muudatusi salvestada. Muuda neid hoopis ühendatud seadistusfailides või keskkonnas.",
+      "pending_approvals": "{count, plural, one {# pistikprogramm ootab kinnitust} other {# pistikprogrammi ootab kinnitust}}",
+      "loading_panel": "Halduspaneeli laadimine…",
+      "auth_failed": "Halduse autentimine ebaõnnestus"
+    },
+    "common": {
+      "revert": "Taasta vaikeväärtus",
+      "source_env": "Määratud keskkonnas",
+      "source_admin": "Määratud selles paneelis",
+      "on": "Sees",
+      "off": "Väljas",
+      "unsaved_changes": "Salvestamata muudatused",
+      "discard": "Loobu",
+      "save_changes": "Salvesta muudatused"
+    },
+    "dashboard": {
+      "warning_session_secret": "SESSION_SECRET pole määratud või kasutab vaikeväärtust. Seansid pole turvalised.",
+      "warning_admin_password": "ADMIN_PASSWORD on endiselt keskkonnamuutujates määratud. Eemalda see, räsi on nüüd turvaliselt salvestatud.",
+      "accounts": "Kontod",
+      "active_this_week": "{count} sel nädalal aktiivset",
+      "plugins": "Pistikprogrammid",
+      "awaiting_approval": "{count} ootab kinnitust",
+      "themes": "Teemad",
+      "version": "Versioon",
+      "up_to_date": "Ajakohane",
+      "update_available": "v{version} saadaval",
+      "server": "Server",
+      "application": "Rakendus",
+      "storage": "Salvestus",
+      "storage_local": "Kohalikud failid selles serveris",
+      "storage_unreachable": "Jagatud salvestus, pole kättesaadav",
+      "storage_shared": "{count, plural, one {Jagatud salvestus, # eksemplar andis viimase minuti jooksul märku} other {Jagatud salvestus, # eksemplari andis viimase minuti jooksul märku}}",
+      "jmap_server": "JMAP-server",
+      "last_login": "Viimane halduse sisselogimine",
+      "never": "Mitte kunagi",
+      "settings_sync": "Seadete sünkroonimine",
+      "settings_sync_description": "Sünkrooni kasutajate seaded seadmete vahel",
+      "oauth": "OAuth",
+      "oauth_description": "OAuth-autentimise pakkuja",
+      "stalwart": "Stalwarti liidestus",
+      "stalwart_description": "Stalwarti meiliserveri funktsioonid",
+      "recent_activity": "Hiljutine tegevus",
+      "no_activity": "Tegevust pole veel salvestatud",
+      "all_entries": "Kõik kirjed"
+    },
+    "org": {
+      "applies_to": "Kellele kehtib",
+      "everyone": "Kõik",
+      "manage_scopes": "Halda domeene ja gruppe",
+      "scope_note": "Siinsed muudatused kehtivad ainult ulatusele {scope}. Seaded, mida see ulatus ei muuda, tulevad ulatusest Kõik.",
+      "matches_nobody": "ei hõlma veel kedagi",
+      "everyone_value": "Kõik:",
+      "inherited_value": "Ulatusest Kõik:",
+      "use_everyone": "Kasuta ulatuse Kõik väärtust",
+      "lock": "Lukusta",
+      "hide": "Peida",
+      "restriction_hidden": "peidetud",
+      "restriction_locked": "lukustatud",
+      "restriction_limited": "piiratud: {values}",
+      "restriction_free": "kasutajad valivad",
+      "loading": "Laadimine",
+      "save": "Salvesta",
+      "save_note": "Kasutajad saavad muudatuse 15 minuti jooksul"
+    }
   }
 }

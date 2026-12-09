@@ -318,4 +318,99 @@ describe('task-store updateTask with override patch paths', () => {
     expect(task.recurrenceOverrides).toEqual({ '2026-10-07T09:00:00': { title: 'early' } });
     expect(() => groupTasksByDueDay([task], { start: new Date('2026-10-01'), end: new Date('2026-10-31') })).not.toThrow();
   });
+
+  it('refreshes the master before toggling an occurrence so a concurrent server override is preserved', async () => {
+    const localMaster = makeTask({
+      id: 't-concurrent',
+      due: '2026-10-07T09:00:00',
+      showWithoutTime: false,
+      recurrenceRules: [createRecurrenceRule('weekly')],
+    });
+    const serverMaster = makeTask({
+      ...localMaster,
+      recurrenceOverrides: { '2026-10-14T09:00:00': { progress: 'completed' } },
+    });
+    const occurrence = { ...localMaster, id: 't-concurrent:2026-10-07T09:00:00', seriesId: 't-concurrent', recurrenceId: '2026-10-07T09:00:00' };
+    useTaskStore.setState({ tasks: [localMaster] });
+
+    const client = {
+      getCalendarTask: vi.fn().mockResolvedValue(serverMaster),
+      updateCalendarTask: vi.fn().mockResolvedValue('t-concurrent'),
+    } as Partial<IJMAPClient>;
+
+    await useTaskStore.getState().toggleTaskComplete(client as IJMAPClient, occurrence);
+
+    expect(client.getCalendarTask).toHaveBeenCalledWith('t-concurrent');
+    expect(client.updateCalendarTask).toHaveBeenCalledWith('t-concurrent', {
+      'recurrenceOverrides/2026-10-07T09:00:00': { progress: 'completed' },
+    });
+    expect(useTaskStore.getState().tasks[0].recurrenceOverrides).toEqual({
+      '2026-10-14T09:00:00': { progress: 'completed' },
+      '2026-10-07T09:00:00': { progress: 'completed' },
+    });
+  });
+
+  it('falls back to the local master when getCalendarTask returns null', async () => {
+    const localMaster = makeTask({
+      id: 't-fallback',
+      due: '2026-10-07T09:00:00',
+      showWithoutTime: false,
+      recurrenceRules: [createRecurrenceRule('weekly')],
+    });
+    const occurrence = { ...localMaster, id: 't-fallback:2026-10-07T09:00:00', seriesId: 't-fallback', recurrenceId: '2026-10-07T09:00:00' };
+    useTaskStore.setState({ tasks: [localMaster] });
+
+    const client = {
+      getCalendarTask: vi.fn().mockResolvedValue(null),
+      updateCalendarTask: vi.fn().mockResolvedValue('t-fallback'),
+    } as Partial<IJMAPClient>;
+
+    await useTaskStore.getState().toggleTaskComplete(client as IJMAPClient, occurrence);
+
+    expect(client.getCalendarTask).toHaveBeenCalledWith('t-fallback');
+    expect(client.updateCalendarTask).toHaveBeenCalledWith('t-fallback', {
+      recurrenceOverrides: { '2026-10-07T09:00:00': { progress: 'completed' } },
+    });
+  });
+
+  it('ticking a series completes the first occurrence still open on the server', async () => {
+    const localMaster = makeTask({
+      id: 't-series-fresh',
+      due: '2026-10-07T09:00:00',
+      showWithoutTime: false,
+      recurrenceRules: [createRecurrenceRule('weekly')],
+    });
+    // Another device already ticked off 10-07.
+    const serverMaster = makeTask({
+      ...localMaster,
+      recurrenceOverrides: { '2026-10-07T09:00:00': { progress: 'completed' } },
+    });
+    useTaskStore.setState({ tasks: [localMaster] });
+
+    const client = {
+      getCalendarTask: vi.fn().mockResolvedValue(serverMaster),
+      updateCalendarTask: vi.fn().mockResolvedValue('t-series-fresh'),
+    } as Partial<IJMAPClient>;
+
+    await useTaskStore.getState().toggleTaskComplete(client as IJMAPClient, localMaster);
+
+    expect(client.updateCalendarTask).toHaveBeenCalledWith('t-series-fresh', {
+      'recurrenceOverrides/2026-10-14T09:00:00': { progress: 'completed' },
+    });
+  });
+
+  it('does not read a task without recurrence back before toggling it', async () => {
+    const task = makeTask({ id: 't-single' });
+    useTaskStore.setState({ tasks: [task] });
+
+    const client = {
+      getCalendarTask: vi.fn().mockResolvedValue(task),
+      updateCalendarTask: vi.fn().mockResolvedValue('t-single'),
+    } as Partial<IJMAPClient>;
+
+    await useTaskStore.getState().toggleTaskComplete(client as IJMAPClient, task);
+
+    expect(client.getCalendarTask).not.toHaveBeenCalled();
+    expect(client.updateCalendarTask).toHaveBeenCalledWith('t-single', { progress: 'completed' });
+  });
 });

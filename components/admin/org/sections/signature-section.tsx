@@ -7,6 +7,7 @@ import { SIGNATURE_FIELDS, type SignatureField } from '@/lib/admin/organisation-
 import { restrictionKeysForPage } from '@/lib/admin/restriction-keys';
 import { sanitizeSignatureHtmlForDisplay } from '@/lib/email-sanitization';
 import {
+  EMPTY_SIGNATURE_DETAILS,
   SIGNATURE_PLACEHOLDERS,
   buildOrgSignature,
   signatureFieldsUsed,
@@ -19,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { InheritNote, RestrictionRow } from '../org-page';
 import type { OrgPolicyDraft } from '../use-org-policy-draft';
 import { Term } from '@/components/ui/term';
+import { useAdminNavText } from '@/components/admin/admin-nav-text';
 
 const textareaClass =
   'block w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs text-foreground ' +
@@ -29,6 +31,9 @@ const hintClass = 'mt-1 text-xs text-muted-foreground';
 
 const PLACEHOLDER_HELP: Record<SignaturePlaceholder, string> = {
   name: 'name of the address the mail is sent from',
+  full_name: 'that name with the user\'s titles: “Dr. Alex Example, PhD”',
+  name_prefix: 'title before the name the user fills in, such as “Dr.”',
+  name_suffix: 'title after the name the user fills in, such as “PhD”',
   email: 'that address',
   identity: 'name and address, as in From',
   company: 'company name from Branding, for the web address Bulwark is opened on',
@@ -40,14 +45,32 @@ const PLACEHOLDER_HELP: Record<SignaturePlaceholder, string> = {
 };
 
 const FIELD_LABELS: Record<SignatureField, string> = {
+  name_prefix: 'Title before name',
+  name_suffix: 'Title after name',
   title: 'Job title',
   department: 'Department',
   phone: 'Phone',
   mobile: 'Mobile',
 };
 
-const SAMPLE_DETAILS = { title: 'Head of Sales', department: 'Sales', phone: '+49 30 1234567', mobile: '+49 170 1234567' };
-const EMPTY_DETAILS = { title: '', department: '', phone: '', mobile: '' };
+/** The placeholder to add to ask users for a detail: `{full_name}` puts both titles around the name. */
+const ASKED_WITH: Record<SignatureField, SignaturePlaceholder> = {
+  name_prefix: 'full_name',
+  name_suffix: 'full_name',
+  title: 'title',
+  department: 'department',
+  phone: 'phone',
+  mobile: 'mobile',
+};
+
+const SAMPLE_DETAILS = {
+  name_prefix: 'Dr.',
+  name_suffix: 'PhD',
+  title: 'Head of Sales',
+  department: 'Sales',
+  phone: '+49 30 1234567',
+  mobile: '+49 170 1234567',
+};
 
 const describeText = (value: string) => {
   const first = value.trim().split('\n')[0] ?? '';
@@ -136,6 +159,7 @@ export function insertPlaceholder(target: FocusedTemplate | null, placeholder: S
  * `organisation.signature` and `organisation.disclaimer`.
  */
 export function SignatureSection({ draft }: { draft: OrgPolicyDraft }) {
+  const nav = useAdminNavText();
   const config = useConfig();
   const focused = useRef<FocusedTemplate | null>(null);
   const [emptyDetails, setEmptyDetails] = useState(false);
@@ -169,7 +193,7 @@ export function SignatureSection({ draft }: { draft: OrgPolicyDraft }) {
   const domain = draft.scope?.match.domains?.[0]?.replace(/^\*\./, '') ?? 'example.com';
   const values = signatureValuesFor(
     { name: 'Alex Example', email: `alex@${domain}` },
-    emptyDetails ? EMPTY_DETAILS : SAMPLE_DETAILS,
+    emptyDetails ? EMPTY_SIGNATURE_DETAILS : SAMPLE_DETAILS,
     config.loginCompanyName || 'Example Ltd',
   );
   const sample = buildOrgSignature({ html: html.value, text: text.value }, values);
@@ -180,7 +204,7 @@ export function SignatureSection({ draft }: { draft: OrgPolicyDraft }) {
     <>
       <SettingsSection
         id="signature"
-        title="Signature"
+        title={nav.section('org-signatures', 'signature')}
         description="The signature at the end of every message, filled in for the address it is sent from. Users without a signature of their own get it; lock it to replace everyone's."
       >
         <div className="space-y-5">
@@ -250,7 +274,7 @@ export function SignatureSection({ draft }: { draft: OrgPolicyDraft }) {
 
       <SettingsSection
         id="details"
-        title="User details"
+        title={nav.section('org-signatures', 'details')}
         description="Users fill these in once, under Settings > Account. They are asked only for what the signature uses."
       >
         <ul className="space-y-1.5" data-testid="org-signature-fields">
@@ -261,7 +285,7 @@ export function SignatureSection({ draft }: { draft: OrgPolicyDraft }) {
                 <Check className={cn('h-4 w-4 shrink-0', used ? 'text-primary' : 'opacity-0')} aria-hidden="true" />
                 <span>{FIELD_LABELS[field]}</span>
                 <span className="text-xs text-muted-foreground">
-                  {used ? 'asked for' : <>add <code className="font-mono">{`{${field}}`}</code> to ask for it</>}
+                  {used ? 'asked for' : <>add <code className="font-mono">{`{${ASKED_WITH[field]}}`}</code> to ask for it</>}
                 </span>
               </li>
             );
@@ -271,7 +295,7 @@ export function SignatureSection({ draft }: { draft: OrgPolicyDraft }) {
 
       <SettingsSection
         id="disclaimer"
-        title="Disclaimer"
+        title={nav.section('org-signatures', 'disclaimer')}
         description="Added below everything, the quoted message included, when a message is sent. Never in drafts. Users see it under the editor and can't remove it."
       >
         <div className="space-y-5">

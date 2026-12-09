@@ -55,7 +55,9 @@ export type SettingsSearchCondition =
   /** In a browser, not the desktop app. */
   | 'browser'
   /** Messages can open in a window of their own (an installed app), outside the desktop app, which has its own switch. */
-  | 'messagePopouts';
+  | 'messagePopouts'
+  /** The account has a calendar and the admin has not turned the calendar off. */
+  | 'calendar';
 
 export interface SettingsSearchEntry {
   /**
@@ -144,8 +146,8 @@ export const tabSearchEntries: Record<Tab, SettingsSearchEntry[]> = {
     { label: 'settings.notifications.email.sound' },
     { label: 'settings.appearance.favicon_unread_badge.label' },
     { label: 'account_unread.badge_all_accounts.label', when: 'multiAccount' },
-    { label: 'settings.notifications.calendar.title' },
-    { label: 'settings.notifications.calendar.enabled' },
+    { label: 'settings.notifications.calendar.title', when: 'calendar' },
+    { label: 'settings.notifications.calendar.enabled', when: 'calendar' },
     { label: 'settings.notifications.sound_selection.title' },
     { label: 'settings.notifications.sound_selection.choose' },
     { label: 'uxp2_settings.desktop_notifications.title', when: 'desktop' },
@@ -273,6 +275,7 @@ export const tabSearchEntries: Record<Tab, SettingsSearchEntry[]> = {
     { label: 'settings.email_behavior.message_spacing.label' },
     { label: 'settings.reading_page.plain_text_font_link.label' },
     { label: 'settings.email_behavior.always_light_mode.label' },
+    { label: 'settings.email_behavior.always_collapse_quotes.label' },
     { label: 'settings.reading_page.sections.attachments' },
     { label: 'settings.email_behavior.attachment_click_action.label' },
     { label: 'settings.email_behavior.attachment_image_previews.label' },

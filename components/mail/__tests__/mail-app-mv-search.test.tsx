@@ -131,6 +131,20 @@ describe('searching in Mountain View while a message is open', () => {
     expect(selectedId()).toBeNull();
   });
 
+  it('explains why a search with an active plugin filter cannot be saved', async () => {
+    useEmailStore.setState({
+      isAdvancedSearchOpen: true,
+      searchFilters: {
+        ...DEFAULT_SEARCH_FILTERS,
+        pluginFilter: { pluginId: 'test', label: 'Plugin results', filter: { subject: 'invoice' } },
+      },
+    });
+    render(<MailApp />);
+    const save = await screen.findByRole('button', { name: 'save' });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription('plugin_filter');
+  });
+
   it('leaves the message open for the / shortcut, whose field is in the top bar', async () => {
     render(<MailApp />);
     await screen.findByText('message viewer');
@@ -139,5 +153,14 @@ describe('searching in Mountain View while a message is open', () => {
     // Long enough for a go-back that runs after the field is focused.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(selectedId()).toBe('m1');
+  });
+});
+
+// #2007: the navigation takes the width saved in the default layout, so it
+// gets the same handle to change it.
+describe('the Mountain View navigation width', () => {
+  it('can be resized as in the default layout', async () => {
+    render(<MailApp />);
+    expect(await screen.findByRole('separator', { name: 'resize_sidebar' })).toBeInTheDocument();
   });
 });

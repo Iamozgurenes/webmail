@@ -79,6 +79,19 @@
       "confirm": "Chuyển sang ứng dụng",
       "cancel": "Tiếp tục dùng thư điện tử trên web"
     },
+    "web_app": {
+      "entry_title": "Nhập mã từ trình duyệt",
+      "code_label": "Mã",
+      "continue": "Tiếp tục",
+      "cancel": "Hủy",
+      "start_again": "Bắt đầu lại",
+      "wrong_code": "Sai mã. Còn {count, plural, other {# lần thử}}.",
+      "not_ready": "Hãy hoàn tất đăng nhập trong trình duyệt trước.",
+      "failed": "Không thể đăng nhập. Hãy thử lại.",
+      "expired": "Lần đăng nhập này đã hết hạn.",
+      "display_title": "Nhập mã này vào {app}",
+      "display_warning": "Chỉ nhập mã vào {app} trên thiết bị này. Không bao giờ đưa mã này cho người khác."
+    },
     "oauth_completing": "Đang hoàn tất đăng nhập...",
     "oauth_error": {
       "title": "Xác thực không thành công",
@@ -216,6 +229,7 @@
     "show_fewer_tags": "Hiển thị ít hơn",
     "folders": "Thư mục",
     "your_folders": "Thư mục của bạn",
+    "favorites": "Mục ưa thích",
     "create_folder": "Tạo thư mục",
     "show_more": "Thêm",
     "show_fewer": "Thu gọn",
@@ -227,6 +241,8 @@
     "mail": "Thư",
     "nav_label": "Điều hướng",
     "add_app": "Ứng dụng",
+    "more_apps": "Thêm",
+    "more_apps_marked": "Thêm, có mục mới",
     "scheduled": "Đã lên lịch",
     "unified_all_unread": "Tất cả chưa đọc",
     "unified_all_starred": "Tất cả thư đã gắn dấu sao",
@@ -554,6 +570,7 @@
     "read": "Đã đọc",
     "move": "Di chuyển",
     "print": "In",
+    "print_all": "In tất cả",
     "view_source": "Xem nguồn",
     "fullscreen": "Toàn màn hình",
     "exit_fullscreen": "Thoát toàn màn hình",
@@ -1302,6 +1319,7 @@
       "link_address": "Địa chỉ liên kết",
       "link_text": "Văn bản",
       "link_invalid": "Địa chỉ không được chứa dấu cách",
+      "link_unsupported": "Địa chỉ này không thể là liên kết. Với tệp hoặc thư mục mạng, hãy viết đường dẫn dưới dạng văn bản.",
       "table": "Bảng",
       "format_painter": "Sao chép định dạng",
       "clear_formatting": "Xóa định dạng",
@@ -1562,8 +1580,7 @@
     "edit_as_html": "Sửa dưới dạng HTML",
     "edit_formatted": "Quay lại trình soạn thảo có định dạng",
     "html_source_label": "Chữ ký dạng HTML",
-    "signature_size": "Đã dùng {bytes}/{max} byte",
-    "signature_too_long": "Quá dài đối với máy chủ ({bytes}/{max} byte). Hãy rút ngắn."
+    "signature_refused": "Máy chủ không nhận chữ ký dài như vậy ({bytes} byte). Hãy rút ngắn."
   },
   "retention_notice": {
     "line": "Thư ở đây sẽ bị xóa {count, plural, other {# ngày}} sau khi được chuyển vào đây."
@@ -2293,6 +2310,10 @@
       "always_light_mode": {
         "label": "Luôn hiển thị thư ở chế độ sáng",
         "description": "Hiển thị thư và văn bản bạn đang viết trên nền sáng ngay cả khi ứng dụng ở chế độ tối"
+      },
+      "always_collapse_quotes": {
+        "label": "Luôn thu gọn văn bản trích dẫn",
+        "description": "Ẩn văn bản trích dẫn sau ••• ngay cả khi có câu trả lời hoặc chữ ký ở phía sau. Khi tắt, chỉ phần trích dẫn ở cuối thư được thu gọn."
       },
       "external_content": {
         "label": "Nội dung bên ngoài",
@@ -3553,8 +3574,9 @@
       },
       "reading_width": {
         "label": "Chiều rộng đọc",
-        "description": "Giữ các dòng trong thư có khoảng 80 ký tự để mắt bạn không phải di chuyển quá xa.",
+        "description": "Không để thư kéo dài khắp màn hình rộng, để mắt bạn không phải di chuyển quá xa.",
         "full": "Toàn bộ chiều rộng",
+        "centered": "Căn giữa",
         "comfortable": "Khoảng 80 ký tự"
       },
       "reading_mask": {
@@ -4220,6 +4242,8 @@
     "hide_shared_account": "Ẩn khỏi thanh bên",
     "move_shared_account_up": "Di chuyển lên",
     "move_shared_account_down": "Di chuyển xuống",
+    "add_to_favorites": "Thêm vào mục ưa thích",
+    "remove_from_favorites": "Xóa khỏi mục ưa thích",
     "mute_notifications": "Tắt tiếng thông báo",
     "unmute_notifications": "Bật tiếng thông báo",
     "mute_account_notifications": "Ẩn thông báo cho tài khoản này",
@@ -4447,6 +4471,8 @@
       "description": "Chữ ký của tổ chức của bạn thể hiện những điều này. Điền chúng vào một lần; mọi địa chỉ bạn gửi đều sử dụng chúng.",
       "preview": "Chữ ký của bạn",
       "fields": {
+        "name_prefix": "Danh hiệu trước tên",
+        "name_suffix": "Danh hiệu sau tên",
         "title": "Chức danh",
         "department": "Phòng ban",
         "phone": "Điện thoại",
@@ -5235,6 +5261,12 @@
       "this_event": "Chỉ sự kiện này",
       "this_and_future": "Sự kiện này và các sự kiện tiếp theo",
       "all_events": "Tất cả sự kiện",
+      "edit_task_title": "Chỉnh sửa tác vụ lặp lại",
+      "delete_task_question": "Xóa tác vụ lặp lại?",
+      "task_description": "Đây là tác vụ lặp lại. Bạn muốn chỉnh sửa những tác vụ nào?",
+      "this_task": "Chỉ tác vụ này",
+      "this_and_future_tasks": "Tác vụ này và các tác vụ sau",
+      "all_tasks": "Tất cả tác vụ",
       "cancel": "Hủy",
       "save": "Lưu",
       "delete": "Xóa",
@@ -5788,6 +5820,11 @@
     "menu": "Tạo sự kiện…",
     "link_line": "Email: {link}"
   },
+  "save_as_template": {
+    "read_failed": "Không thể đọc thư. Hãy thử lại.",
+    "images_dropped": "{count, plural, other {Không tải được # hình ảnh nên đã bỏ qua.}}",
+    "too_large_to_sync": "Mẫu này lớn hơn 8 KB mà máy chủ lưu giữ trên mỗi mẫu, nên nó sẽ chỉ nằm trong trình duyệt này."
+  },
   "free_busy_share": {
     "button": "Chia sẻ lịch rảnh/bận của tôi với {group}",
     "already": "Lịch rảnh/bận của bạn đã được chia sẻ với {group}",
@@ -6047,6 +6084,19 @@
     "stop_sharing_confirm": "Ngừng chia sẻ",
     "stopped_sharing": "{name} không còn quyền truy cập {item}",
     "stop_sharing_failed": "Không thể ngừng chia sẻ {item}"
+  },
+  "saved_searches": {
+    "title": "Tìm kiếm đã lưu",
+    "save": "Lưu tìm kiếm",
+    "update": "Cập nhật tìm kiếm đã lưu",
+    "name": "Tên tìm kiếm",
+    "rename": "Đổi tên tìm kiếm đã lưu",
+    "rename_item": "Đổi tên…",
+    "delete": "Xóa tìm kiếm đã lưu",
+    "confirm_delete": "Xóa tìm kiếm đã lưu “{name}”?",
+    "actions": "Thao tác cho {name}",
+    "plugin_filter": "Hãy bỏ bộ lọc của tiện ích để lưu tìm kiếm này.",
+    "account_scope": "Mở một thư mục trong tài khoản thư đang hoạt động để lưu tìm kiếm."
   },
   "advanced_search": {
     "title": "Tìm kiếm nâng cao",
@@ -7478,6 +7528,12 @@
     "message_list": "Danh sách thư",
     "reading_pane": "Ngăn đọc",
     "name_unread": "{name}, {count} chưa đọc",
+    "name_count": "{name}, {count}",
+    "app_signed_out": "Đã đăng xuất khỏi {name}",
+    "app_offline": "Không có kết nối với {name}",
+    "app_unknown": "Không rõ số lượng của {name}",
+    "app_silent": "Không có phản hồi từ {name}",
+    "app_sign_in": "Đăng nhập trong thẻ mới",
     "expand_folder": "Mở rộng {name}",
     "collapse_folder": "Thu gọn {name}",
     "resize_sidebar": "Thay đổi kích thước thanh bên",
@@ -7541,6 +7597,7 @@
     "close": "Đóng",
     "unread": "Chưa đọc",
     "unread_count": "{count} chưa đọc",
+    "dismiss": "Ẩn",
     "level_error": "Lỗi",
     "level_warning": "Cảnh báo"
   },
@@ -8076,7 +8133,11 @@
       "use_label": "Chữ ký",
       "own": "Chữ ký riêng",
       "same_as": "Giống {address}",
-      "shared_note": "Dùng chữ ký của {address}. Hãy sửa ở đó."
+      "shared_note": "Dùng chữ ký của {address}. Hãy sửa ở đó.",
+      "edit": "Sửa",
+      "done": "Xong",
+      "filter": "Lọc địa chỉ",
+      "empty": "Không có chữ ký"
     },
     "search": {
       "addresses": "danh tính bí danh người gửi địa chỉ người gửi địa chỉ gửi từ identity alias sender",
@@ -8732,5 +8793,242 @@
   "admin_access": {
     "label": "Siêu người dùng của máy chủ này có thể mở bảng điều khiển quản trị",
     "help": "Siêu người dùng của máy chủ này đăng nhập vào bảng điều khiển quản trị mà không cần mật khẩu quản trị, giống như siêu người dùng của máy chủ JMAP chính. Chỉ bật cho máy chủ do chính bạn vận hành."
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "Người dùng",
+        "extensions": "Tiện ích bổ sung",
+        "system": "Hệ thống"
+      },
+      "labels": {
+        "dashboard": "Tổng quan",
+        "settings": "Máy chủ",
+        "auth": "Xác thực",
+        "branding": "Thương hiệu",
+        "policy": "Tính năng và cài đặt",
+        "organisation": "Tên miền và nhóm",
+        "org-signatures": "Chữ ký",
+        "org-templates": "Mẫu",
+        "org-security": "Bảo mật",
+        "org-sharing": "Chia sẻ",
+        "org-labels": "Phân loại bảo mật",
+        "org-proofreading": "Soát lỗi",
+        "org-team-mailboxes": "Hộp thư nhóm",
+        "org-calendars": "Lịch",
+        "org-notices": "Thông báo",
+        "org-devices": "Thiết bị",
+        "plugins": "Plugin",
+        "themes": "Chủ đề",
+        "marketplace": "Chợ ứng dụng",
+        "version": "Cập nhật",
+        "telemetry": "Thống kê sử dụng",
+        "monitoring": "Giám sát",
+        "logs": "Nhật ký kiểm tra"
+      },
+      "descriptions": {
+        "dashboard": "Bulwark này đang chạy những gì và điều gì cần chú ý",
+        "settings": "Cách Bulwark này kết nối và trang đăng nhập cung cấp những gì",
+        "auth": "OAuth, đăng nhập một lần, quyền truy cập quản trị và bảo mật phiên",
+        "branding": "Logo, màu sắc và thông tin công ty, theo từng tên miền nếu cần",
+        "policy": "Người dùng có những tính năng nào, được thay đổi cài đặt nào và bắt đầu với giá trị nào, cho mọi người hoặc cho một tên miền hay nhóm",
+        "organisation": "Cấp cài đặt riêng cho một số tên miền hoặc nhóm, xem điều gì áp dụng cho một người dùng và giữ chính sách trong một tệp",
+        "org-signatures": "Chữ ký và tuyên bố miễn trừ pháp lý mà mọi thư đều mang theo",
+        "org-templates": "Mẫu mà mọi người dùng có thể chọn, và những mẫu riêng mà người dùng được giữ lại",
+        "org-security": "Cảnh báo về thư từ và gửi tới bên ngoài tổ chức, báo cáo lừa đảo, thời gian đăng xuất và kết nối ra bên ngoài",
+        "org-sharing": "Thẻ trong hộp thư dùng chung, người được ủy quyền và khôi phục các mục đã xóa",
+        "org-labels": "Nhãn như Nội bộ hoặc Mật mà người dùng chọn khi soạn thư và đi kèm theo thư",
+        "org-proofreading": "Kiểm tra chính tả và ngữ pháp khi người dùng soạn thư: bắt buộc, tắt hoặc tùy người dùng",
+        "org-team-mailboxes": "Ghi chú và phân công trong hộp thư mà một nhóm dùng chung",
+        "org-calendars": "Lịch công ty mà mọi người dùng đều thấy, chia sẻ rảnh/bận và trạng thái vắng mặt trong lịch",
+        "org-notices": "Một thông báo trên tất cả ứng dụng, và Thùng rác cùng Thư rác giữ thư trong bao lâu",
+        "org-devices": "Những gì người dùng được lưu, in hoặc giữ trên thiết bị của họ",
+        "plugins": "Plugin được cài cho mọi người dùng, và những gì người dùng được tự cài",
+        "themes": "Chủ đề được cài cho mọi người dùng, mặc định và những gì người dùng được chọn",
+        "marketplace": "Plugin và chủ đề từ danh mục tiện ích bổ sung",
+        "version": "Phiên bản đang chạy và việc kiểm tra cập nhật hằng giờ",
+        "telemetry": "Tín hiệu ẩn danh hằng ngày, tắt cho đến khi bạn bật",
+        "monitoring": "Báo cáo lỗi, số liệu, kiểm tra tình trạng và truy vết cho công cụ của riêng bạn",
+        "logs": "Ai đã thay đổi gì trong bảng này, và khi nào"
+      },
+      "sections": {
+        "settings": {
+          "general": "Chung",
+          "login": "Trang đăng nhập",
+          "servers": "Máy chủ JMAP",
+          "wopi": "Chỉnh sửa tài liệu",
+          "bimi": "Logo thương hiệu",
+          "sender-check": "Kiểm tra người gửi",
+          "logging": "Ghi nhật ký",
+          "sync": "Đồng bộ hóa cài đặt"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "Đăng nhập một lần",
+          "admin-access": "Quyền truy cập quản trị",
+          "session": "Phiên và bảo mật"
+        },
+        "branding": {
+          "scope": "Phạm vi",
+          "images": "Hình ảnh và logo",
+          "fonts": "Phông chữ",
+          "pwa": "Progressive Web App",
+          "company": "Thông tin công ty"
+        },
+        "policy": {
+          "features": "Tính năng",
+          "push-relays": "Máy chủ chuyển tiếp push",
+          "recipient-directory": "Danh bạ người nhận",
+          "sidebar-apps": "Ứng dụng mặc định ở thanh bên",
+          "restrictions": "Cài đặt bị khóa"
+        },
+        "organisation": {
+          "scopes": "Tên miền và nhóm",
+          "effective": "Chính sách hiệu lực",
+          "policy-file": "Tệp chính sách"
+        },
+        "org-signatures": {
+          "signature": "Chữ ký",
+          "details": "Thông tin người dùng",
+          "disclaimer": "Tuyên bố miễn trừ"
+        },
+        "org-templates": {
+          "library": "Thư viện của tổ chức",
+          "user-templates": "Mẫu cá nhân và mẫu nhóm",
+          "vacation-templates": "Thư trả lời vắng mặt"
+        },
+        "org-security": {
+          "external": "Thư bên ngoài",
+          "phishing": "Báo cáo lừa đảo",
+          "sessions": "Phiên",
+          "third-party": "Lưu lượng bên thứ ba"
+        },
+        "org-sharing": {
+          "shared-tags": "Thẻ được chia sẻ",
+          "delegates": "Người được ủy quyền",
+          "recovery": "Khôi phục các mục đã xóa"
+        },
+        "org-labels": {
+          "labels": "Nhãn phân loại bảo mật"
+        },
+        "org-proofreading": {
+          "proofreading": "Soát lỗi"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "Hộp thư nhóm"
+        },
+        "org-calendars": {
+          "company-calendars": "Lịch công ty",
+          "free-busy": "Chia sẻ rảnh/bận",
+          "out-of-office": "Ngoài văn phòng"
+        },
+        "org-notices": {
+          "announcement": "Thông báo",
+          "retention": "Thùng rác và Thư rác"
+        },
+        "org-devices": {
+          "devices": "Tải xuống, in và thông báo",
+          "offline": "Chế độ ngoại tuyến",
+          "registered": "Thiết bị đã đăng ký"
+        },
+        "plugins": {
+          "policy": "Plugin cho người dùng",
+          "approvals": "Yêu cầu phê duyệt",
+          "installed": "Plugin đã cài đặt"
+        },
+        "themes": {
+          "installed": "Chủ đề đã cài đặt",
+          "policy": "Chính sách chủ đề",
+          "offered": "Cung cấp cho người dùng"
+        },
+        "version": {
+          "status": "Trạng thái",
+          "schedule": "Lịch trình",
+          "source": "Nguồn"
+        },
+        "telemetry": {
+          "status": "Trạng thái",
+          "accounts": "Hoạt động tài khoản",
+          "endpoint": "Điểm cuối",
+          "payload": "Xem trước dữ liệu"
+        },
+        "monitoring": {
+          "errors": "Báo cáo lỗi",
+          "errors-today": "Lỗi hôm nay",
+          "metrics": "Số liệu",
+          "health": "Kiểm tra tình trạng",
+          "tracing": "Truy vết"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "Thay đổi mật khẩu",
+      "sign_out": "Đăng xuất khỏi trang quản trị",
+      "no_results": "Không có kết quả phù hợp",
+      "read_only_title": "Cấu hình ở chế độ chỉ đọc",
+      "read_only_body": "ADMIN_CONFIG_READONLY đã được đặt, vì vậy bạn có thể xem cài đặt ở đây nhưng không thể lưu thay đổi. Hãy thay đổi chúng trong các tệp cấu hình được gắn kết hoặc trong môi trường.",
+      "pending_approvals": "{count, plural, other {# plugin đang chờ phê duyệt}}",
+      "loading_panel": "Đang tải bảng quản trị…",
+      "auth_failed": "Xác thực quản trị thất bại"
+    },
+    "common": {
+      "revert": "Khôi phục mặc định",
+      "source_env": "Đặt trong môi trường",
+      "source_admin": "Đặt trong bảng này",
+      "on": "Bật",
+      "off": "Tắt",
+      "unsaved_changes": "Thay đổi chưa lưu",
+      "discard": "Loại bỏ",
+      "save_changes": "Lưu thay đổi"
+    },
+    "dashboard": {
+      "warning_session_secret": "SESSION_SECRET chưa được đặt hoặc đang dùng giá trị mặc định. Các phiên không an toàn.",
+      "warning_admin_password": "ADMIN_PASSWORD vẫn được đặt trong biến môi trường. Hãy xóa nó vì mã băm đã được lưu trữ an toàn.",
+      "accounts": "Tài khoản",
+      "active_this_week": "{count} hoạt động trong tuần này",
+      "plugins": "Plugin",
+      "awaiting_approval": "{count} đang chờ phê duyệt",
+      "themes": "Chủ đề",
+      "version": "Phiên bản",
+      "up_to_date": "Đã cập nhật",
+      "update_available": "Đã có v{version}",
+      "server": "Máy chủ",
+      "application": "Ứng dụng",
+      "storage": "Lưu trữ",
+      "storage_local": "Tệp cục bộ trên máy chủ này",
+      "storage_unreachable": "Kho dùng chung, không truy cập được",
+      "storage_shared": "{count, plural, other {Kho dùng chung, # instance đã báo hiệu trong phút vừa qua}}",
+      "jmap_server": "Máy chủ JMAP",
+      "last_login": "Lần đăng nhập quản trị gần nhất",
+      "never": "Chưa bao giờ",
+      "settings_sync": "Đồng bộ hóa cài đặt",
+      "settings_sync_description": "Đồng bộ hóa cài đặt người dùng giữa các thiết bị",
+      "oauth": "OAuth",
+      "oauth_description": "Nhà cung cấp xác thực OAuth",
+      "stalwart": "Tích hợp Stalwart",
+      "stalwart_description": "Tính năng của máy chủ thư Stalwart",
+      "recent_activity": "Hoạt động gần đây",
+      "no_activity": "Chưa ghi nhận hoạt động nào",
+      "all_entries": "Tất cả mục"
+    },
+    "org": {
+      "applies_to": "Áp dụng cho",
+      "everyone": "Mọi người",
+      "manage_scopes": "Quản lý tên miền và nhóm",
+      "scope_note": "Thay đổi ở đây chỉ áp dụng cho {scope}. Những cài đặt mà phạm vi này không thay đổi sẽ lấy từ “Mọi người”.",
+      "matches_nobody": "chưa khớp với ai",
+      "everyone_value": "Mọi người:",
+      "inherited_value": "Từ “Mọi người”:",
+      "use_everyone": "Dùng giá trị của “Mọi người”",
+      "lock": "Khóa",
+      "hide": "Ẩn",
+      "restriction_hidden": "đã ẩn",
+      "restriction_locked": "đã khóa",
+      "restriction_limited": "giới hạn ở {values}",
+      "restriction_free": "người dùng tự chọn",
+      "loading": "Đang tải",
+      "save": "Lưu",
+      "save_note": "Người dùng nhận được thay đổi trong vòng 15 phút"
+    }
   }
 }

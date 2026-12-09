@@ -7,7 +7,7 @@ import { Mail, Phone, Building, ExternalLink, Copy, Send, UserPlus } from "@/com
 import { Avatar } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { MailtoLink } from "@/components/ui/mailto-link";
-import { useContactStore, getContactDisplayName } from "@/stores/contact-store";
+import { useContactStore, findContactByAddress, getContactNameOnly } from "@/stores/contact-store";
 import { toast } from "@/stores/toast-store";
 import { useOwnDomainAddress } from "@/hooks/use-own-domain-address";
 import type { ContactCard } from "@/lib/jmap/types";
@@ -42,20 +42,12 @@ export function RecipientCard({ name, email, onViewContact, onClose, children, a
   const shownEmail = useOwnDomainAddress()(email);
 
   // Find matching contact by email
-  const contact = contacts.find((c) => {
-    if (!c.emails) return false;
-    return Object.values(c.emails).some(
-      (e) => e.address.toLowerCase() === email.toLowerCase()
-    );
-  });
+  const contact = findContactByAddress(contacts, email);
 
   const emails = contact?.emails ? Object.values(contact.emails) : [];
   // A contact without a name falls back to its address; prefer the name from
   // the message header in that case.
-  const contactDisplayName = contact ? getContactDisplayName(contact) : '';
-  const contactHasName = !!contactDisplayName &&
-    !emails.some((e) => e.address.toLowerCase() === contactDisplayName.toLowerCase());
-  const contactName = (contactHasName ? contactDisplayName : name) || contactDisplayName;
+  const contactName = (contact ? getContactNameOnly(contact) : '') || name || '';
   const phones = contact?.phones ? Object.values(contact.phones) : [];
   const orgs = contact?.organizations ? Object.values(contact.organizations) : [];
 
@@ -264,6 +256,17 @@ export function RecipientPopover({ name, email, displayLabel, label, onViewConta
   const triggerRef = useRef<HTMLButtonElement>(null);
   const shownEmail = useOwnDomainAddress()(email);
   const addressMenu = useAddressContextMenu(email, onViewContact);
+  // A header that carries only the address ("alice@…") shows the
+  // name saved for it, as a mail app reading its address book does. The
+  // header's own name always wins, and a contact name never overrides
+  // "me" or another explicit label.
+  // The name, not the card: the header renders again only when that changes.
+  const savedName = useContactStore((s) => {
+    if (name || displayLabel) return '';
+    const contact = findContactByAddress(s.contacts, email);
+    return contact ? getContactNameOnly(contact) : '';
+  });
+  const shownName = displayLabel || name || savedName;
 
   const handleToggle = () => {
     if (anchor) {
@@ -288,7 +291,7 @@ export function RecipientPopover({ name, email, displayLabel, label, onViewConta
           className
         )}
       >
-        {label ?? <bdi>{displayLabel || name || shownEmail}</bdi>}
+        {label ?? <bdi>{shownName || shownEmail}</bdi>}
       </button>
 
       {anchor && (

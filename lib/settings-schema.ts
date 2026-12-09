@@ -263,6 +263,7 @@ const ENTRIES: SettingSchemaEntry[] = [
   bool('returnToListAfterAction', 'reading', `${EB}return_to_list_after_action.label`),
   choice('messageSpacing', 'reading', `${EB}message_spacing.label`, opts(`${EB}message_spacing.`, ['auto', 'always', 'edge'])),
   bool('emailAlwaysLightMode', 'reading', `${EB}always_light_mode.label`),
+  bool('alwaysCollapseQuotes', 'reading', `${EB}always_collapse_quotes.label`),
   choice('mailAttachmentAction', 'reading', `${EB}attachment_click_action.label`,
     opts(`${EB}attachment_click_action.`, ['preview', 'download'])),
   bool('attachmentImagePreviewsEnabled', 'reading', `${EB}attachment_image_previews.label`),
@@ -452,7 +453,9 @@ export const DENIED_SETTINGS: readonly string[] = [
   'readAloudVoice',
   // Maps and lists keyed by server ids.
   'allMailFolderIds', 'hiddenSharedMailAccounts', 'sharedMailAccountOrder', 'unifiedExcludedSharedAccounts', 'notificationMutes', 'hiddenCompanyCalendars', 'sharedCalendarColors', 'calendarVisibility',
-  'folderIcons', 'folderCountModes', 'preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities',
+  'folderIcons', 'folderCountModes', 'favoriteFolders', 'preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities',
+  // Saved search criteria can contain private text and belong to their account.
+  'savedSearches',
   // App bookkeeping and UI state, not preferences.
   'onboardingCompleted', 'tourCompleted', 'emailKeywordsChoiceTracked', 'mvUnreadSectionCollapsed', 'mvEverythingElseCollapsed',
   'vacationCalendarBlocks', 'explicitSettings', 'proofreadingNoticeSeen',

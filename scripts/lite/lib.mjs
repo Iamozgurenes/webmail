@@ -98,6 +98,9 @@ export const LITE_API_STRING_ALLOWLIST = [
   // loaded plugins and the plugins settings tab; pluginsEnabled is pinned off.
   "/api/plugin-proxy",
   "/api/plugin-secrets",
+  // lib/plugin-sandbox/assistant/k.ts - api.admin.hasSession(), only called
+  // by a loaded plugin; a 404 reads as "no admin session".
+  "/api/admin/session",
   // stores/settings-store.ts - settingsSyncEnabled is pinned off.
   "/api/settings",
   // lib/devices/client.ts - offline mode and its wipes aren't in Lite (no OfflineHost, IS_LITE guards in the auth store).
@@ -123,6 +126,7 @@ export const LITE_API_STRING_ALLOWLIST = [
   // the fragment.
   "/api/auth/handoff/create",
   "/api/auth/handoff/confirm",
+  "/api/auth/handoff/web-app",
   // The desktop app's sign-in on an instance: no bridge in a browser, and IS_LITE guards.
   "/api/auth/desktop-handoff/check",
   "/api/auth/desktop-handoff/discard",
@@ -276,7 +280,7 @@ export function buildConnectorCapabilities({ appName, version, basePath = "" }) 
 
 export function buildLitePolicy() {
   return {
-    _comment: "Optional admin policy for Bulwark Lite (same shape as the admin dashboard's policy). Plugins and sidebar apps stay off in Lite.",
+    _comment: "Optional admin policy for Bulwark Lite (same shape as the admin dashboard's policy). Plugins and users' own sidebar apps stay off in Lite. defaultSidebarApps are shown; an inline one opens in a tab unless it is on this origin, where it shares the webmail's storage and sign-in, so pin only pages you trust as much as the webmail.",
     features: {
       pluginsEnabled: false,
       sidebarAppsEnabled: false,
@@ -1047,11 +1051,15 @@ multiple accounts, calendar, contacts, files, themes, settings export/import,
 password and TOTP login, demo mode, deep links.
 
 Not available in Lite (they need the Node.js server): the admin console and
-setup wizard, plugins and sidebar apps, settings sync across devices, the
+setup wizard, plugins and users' own sidebar apps, settings sync across devices, the
 account security tab (app passwords, 2FA setup), ICS URL subscriptions and
 CalDAV discovery, sender favicons, office (WOPI) editing, web push
 notifications, the update banner, device pairing, and the "Default apps" page
 (registering Lite as the mailto:/webcal: handler).
+
+The \`defaultSidebarApps\` of policy.json are shown. An inline one opens in a
+tab unless it is on this origin; there it shares the webmail's storage and
+sign-in, so pin only pages you trust as much as the webmail.
 
 OAuth / SSO login is not in this build. It is in Lite when Stalwart serves it
 as an Application (\`npm run build:lite -- --target=stalwart\`, or the

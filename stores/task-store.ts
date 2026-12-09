@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { CalendarTask } from '@/lib/jmap/types';
 import type { IJMAPClient } from '@/lib/jmap/client-interface';
 import { debug } from '@/lib/debug';
+import { getEffectiveTimeZone } from '@/lib/timezone';
 import { taskHooks } from '@/lib/plugin-hooks';
 import { taskToView } from '@/lib/plugin-projection';
 import { applyPatchObject, patchedProperties } from '@/lib/jmap/patch-object';
@@ -59,6 +60,25 @@ function clientOf(client: IJMAPClient, localAccountId: string | null): IJMAPClie
   const owner = getClientByLocalAccountId(localAccountId);
   if (!owner) throw new Error('Not connected');
   return owner;
+}
+
+/**
+ * Reads the current server copy of a task, routing multi-login ids through
+ * the owning login's client and re-prefixing the result. Falls back to
+ * `fallback` when the client does not support `getCalendarTask` or the server
+ * returns null.
+ */
+export async function readFreshTask(
+  client: IJMAPClient,
+  masterId: string,
+  fallback: CalendarTask,
+): Promise<CalendarTask> {
+  const target = splitLoginId(masterId);
+  const targetClient = clientOf(client, target.localAccountId);
+  const fresh = await targetClient.getCalendarTask?.(target.raw);
+  return fresh
+    ? (target.localAccountId ? prefixTask(fresh, target.localAccountId) : fresh)
+    : fallback;
 }
 
 export type TaskViewFilter = 'all' | 'pending' | 'completed' | 'overdue';
@@ -191,6 +211,22 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   updateTask: async (client, id, updates, base) => {
     const before = base ?? get().tasks.find(t => t.id === id);
+
+    // Assign a zone when a floating task's timed due date changes (#1974).
+    // Preserve existing zones and leave unrelated updates untouched.
+    if (
+      before &&
+      !before.timeZone &&
+      !before.start &&
+      updates.timeZone === undefined &&
+      typeof updates.due === 'string' &&
+      updates.due.includes('T') &&
+      (updates.showWithoutTime ?? before.showWithoutTime) === false &&
+      (updates.due !== before.due || before.showWithoutTime)
+    ) {
+      updates = { ...updates, timeZone: getEffectiveTimeZone() };
+    }
+
     // `updates` may name members by path (`alerts/<id>/acknowledged`);
     // plugins read the patch as whole properties.
     const patch = patchedProperties(before ?? { id }, updates);
@@ -255,12 +291,20 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     // seriesId; a `:` in the id is no sign of one, other logins' and shared
     // accounts' ids have it. originalId is a shared task's id in its account.
     const masterId = taskSeriesId(task);
-    const master = get().tasks.find((t) => t.id === masterId) || task;
+    const localMaster = get().tasks.find((t) => t.id === masterId) || task;
     const target = splitLoginId(masterId);
+    const targetClient = clientOf(client, target.localAccountId);
+    // A series is read from the server first: another device may have set
+    // overrides the list doesn't have yet, and writing the whole map from the
+    // list's copy would wipe them.
+    const isOccurrence = !!(task.recurrenceId && task.seriesId);
+    const master = isOccurrence || localMaster.recurrenceRules?.length
+      ? await readFreshTask(client, masterId, localMaster)
+      : localMaster;
     // Ticking off a series completes one occurrence, the first still open,
     // wherever it is ticked; the series keeps its dates, so the done date
     // stays done in the calendar.
-    const occurrence = task.recurrenceId && task.seriesId ? task : nextOpenOccurrence(master);
+    const occurrence = isOccurrence ? task : nextOpenOccurrence(master);
     const recurrenceId = occurrence ? occurrenceRecurrenceId(occurrence) : null;
 
     if (occurrence && recurrenceId) {
@@ -281,11 +325,11 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         ...(seriesProgress ? { progress: seriesProgress } : {}),
       };
 
-      await clientOf(client, target.localAccountId).updateCalendarTask(target.raw, patch);
+      await targetClient.updateCalendarTask(target.raw, patch);
       set({
         tasks: get().tasks.map((t) => t.id !== masterId ? t : {
-          ...t,
-          recurrenceOverrides: { ...(t.recurrenceOverrides || {}), [recurrenceId]: overrideEntry },
+          ...master,
+          recurrenceOverrides: overrides,
           ...(seriesProgress ? { progress: seriesProgress } : {}),
           updated: new Date().toISOString(),
         }),
@@ -296,7 +340,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
 
     const updates: Partial<CalendarTask> = { progress: master.progress === 'completed' ? 'needs-action' : 'completed' };
-    await clientOf(client, target.localAccountId).updateCalendarTask(target.raw, updates);
+    await targetClient.updateCalendarTask(target.raw, updates);
     set({
       tasks: get().tasks.map(t => t.id === masterId ? { ...t, ...updates, updated: new Date().toISOString() } : t),
     });

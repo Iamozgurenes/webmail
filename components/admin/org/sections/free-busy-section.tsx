@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { SettingItem, SettingsSection } from '@/components/settings/settings-section';
 import { isValidEmail } from '@/lib/validation';
 import { InheritNote } from '../org-page';
 import type { OrgPolicyDraft } from '../use-org-policy-draft';
+import { useAdminNavText } from '@/components/admin/admin-nav-text';
 
 const DOCS_URL = 'https://bulwarkmail.org/docs/guides/organisation/find-a-time';
 
@@ -14,17 +15,24 @@ const DOCS_URL = 'https://bulwarkmail.org/docs/guides/organisation/find-a-time';
  * (organisation.calendars.freeBusyGroup, '' is off).
  */
 export function FreeBusySection({ draft }: { draft: OrgPolicyDraft }) {
+  const nav = useAdminNavText();
   const { value, own, everyone } = draft.orgValue('calendars', 'freeBusyGroup');
   const [text, setText] = useState(value);
-  // The field follows the scope picked in the scope bar and a discard.
-  useEffect(() => setText(value), [value]);
+  // The field follows the scope picked in the scope bar and a discard. Set
+  // while rendering, not in an effect: an effect left over from the first
+  // render could run after the first keystroke and put the stored value back.
+  const [shownValue, setShownValue] = useState(value);
+  if (value !== shownValue) {
+    setShownValue(value);
+    setText(value);
+  }
   const trimmed = text.trim().toLowerCase();
   const invalid = trimmed !== '' && !isValidEmail(trimmed);
 
   return (
     <SettingsSection
       id="free-busy"
-      title="Free/busy sharing"
+      title={nav.section('org-calendars', 'free-busy')}
       description="Suggest times and the attendee list only see busy times in calendars shared with the organiser. Name a group everyone is in, and Bulwark shares each user's busy times (not their events) with it."
     >
       <SettingItem

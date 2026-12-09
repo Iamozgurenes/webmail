@@ -14,6 +14,7 @@ import { announcementParts } from '@/lib/org-announcement';
 import { routing } from '@/i18n/routing';
 import { cn, generateUUID } from '@/lib/utils';
 import type { OrgPolicyDraft } from '../use-org-policy-draft';
+import { useAdminNavText } from '@/components/admin/admin-nav-text';
 
 type Announcement = OrganisationPolicy['announcement'];
 const KEYS = ['id', 'severity', 'text', 'fallbackLocale', 'startsAt', 'endsAt', 'dismissible'] as const;
@@ -25,7 +26,7 @@ const LANGUAGE_NAMES: Record<string, string> = {
   ar: 'Arabic', ca: 'Catalan', cs: 'Czech', da: 'Danish', de: 'German', el: 'Greek', en: 'English', es: 'Spanish',
   et: 'Estonian', fa: 'Persian', fr: 'French', he: 'Hebrew', hu: 'Hungarian', it: 'Italian', ja: 'Japanese',
   ko: 'Korean', lv: 'Latvian', mn: 'Mongolian', nb: 'Norwegian', nn: 'Norwegian Nynorsk', nl: 'Dutch', pl: 'Polish', pt: 'Portuguese',
-  ro: 'Romanian', ru: 'Russian', sk: 'Slovak', sv: 'Swedish', th: 'Thai', tr: 'Turkish', uk: 'Ukrainian', vi: 'Vietnamese',
+  ro: 'Romanian', ru: 'Russian', sk: 'Slovak', sl: 'Slovenian', sv: 'Swedish', th: 'Thai', tr: 'Turkish', uk: 'Ukrainian', vi: 'Vietnamese',
   zh: 'Chinese (Simplified)', 'zh-TW': 'Chinese (Traditional)',
 };
 const languageName = (code: string) => LANGUAGE_NAMES[code] ?? code;
@@ -81,6 +82,7 @@ function Preview({ announcement, locale }: { announcement: Announcement; locale:
  * written in a scope (mergeOrganisation's whole-section rule).
  */
 export function AnnouncementSection({ draft }: { draft: OrgPolicyDraft }) {
+  const nav = useAdminNavText();
   const id = useId();
   const inScope = !!draft.scope;
   const scopeOwn = inScope && KEYS.some((key) => draft.orgValue('announcement', key).own);
@@ -136,7 +138,7 @@ export function AnnouncementSection({ draft }: { draft: OrgPolicyDraft }) {
   return (
     <SettingsSection
       id="announcement"
-      title="Announcement"
+      title={nav.section('org-notices', 'announcement')}
       description="A message across the top of mail, calendar, contacts, files and settings for everyone in scope: maintenance, outages, new rules. Plain text; web addresses become links."
     >
       <div className="space-y-4">

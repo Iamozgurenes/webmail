@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { useIdentityStore } from '@/stores/identity-store';
 import { useAccountStore } from '@/stores/account-store';
 import type { Identity } from '@/lib/jmap/types';
+import { SignatureRefusedError } from '@/lib/jmap/signature-error';
 
 // settings-p2-3: the signature was four clicks deep (Composing > "Email
 // addresses" > Account > Manage identities > Edit identity). Composing now
@@ -71,11 +72,23 @@ describe('Composing > Signatures', () => {
     expect(updateIdentity).toHaveBeenCalledWith('work', { htmlSignature: null, textSignature: 'Sam Lee' });
   });
 
-  it('does not save a signature over the server limit', async () => {
+  // #2032: the server's limit is learnt from its refusal, not fixed at 2047 bytes.
+  it('saves a long signature, and sends no longer one once the server refused a size', async () => {
+    updateIdentity.mockRejectedValueOnce(new SignatureRefusedError('Field could not be set.'));
     render(<ComposingSettings />);
-    fireEvent.change(editorOf('sam@work.test'), { target: { value: 'x'.repeat(2100) } });
+    fireEvent.change(editorOf('sam@work.test'), { target: { value: 'x'.repeat(3000) } });
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
-    expect(updateIdentity).not.toHaveBeenCalled();
+    expect(updateIdentity).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('signature-size').textContent).toMatch(/^signature_refused/);
+
+    fireEvent.change(editorOf('sam@work.test'), { target: { value: 'x'.repeat(3001) } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(updateIdentity).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(editorOf('sam@work.test'), { target: { value: 'x'.repeat(2500) } });
+    expect(screen.queryByTestId('signature-size')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(updateIdentity).toHaveBeenLastCalledWith('work', { htmlSignature: null, textSignature: 'x'.repeat(2500) });
   });
 
   it('shows one editor without an address line when there is one address', () => {
@@ -131,5 +144,70 @@ describe('Composing > Signatures, one signature for several addresses', () => {
     useIdentityStore.setState({ identities: [identity('work', 'sam@work.test', 'Sam')] });
     render(<ComposingSettings />);
     expect(screen.queryByTestId('signature-source')).toBeNull();
+  });
+});
+
+// Many aliases: an editor per address made the page slow. From four
+// addresses on, each is a row with a preview; "Edit" opens one editor.
+describe('Composing > Signatures, many addresses', () => {
+  const many = (count: number) => Array.from({ length: count }, (_, n) => identity(`id${n}`, `user${n}@alias.test`, `Sig ${n}`));
+  const rowOf = (email: string) => screen.getAllByTestId('address-signature').find((el) => el.getAttribute('data-address') === email)!;
+  // The signature editors alone: the page holds other text fields too.
+  const editors = () => screen.queryAllByTestId('address-signature').flatMap((el) => within(el).queryAllByRole('textbox'));
+
+  beforeEach(() => {
+    useIdentityStore.setState({ identities: many(50) });
+  });
+
+  it('lists every address as a row with its preview and mounts zero editors', () => {
+    render(<ComposingSettings />);
+    expect(screen.getAllByTestId('address-signature')).toHaveLength(50);
+    expect(editors()).toHaveLength(0);
+    expect(within(rowOf('user7@alias.test')).getByTestId('signature-preview').textContent).toBe('Sig 7');
+  });
+
+  it('previews a formatted signature as text', () => {
+    const ids = many(50);
+    ids[3] = { ...ids[3], textSignature: '', htmlSignature: '<style>p { color: red }</style><p>Tom &amp; Jerry&nbsp;Ltd</p>' };
+    useIdentityStore.setState({ identities: ids });
+    render(<ComposingSettings />);
+    expect(within(rowOf('user3@alias.test')).getByTestId('signature-preview').textContent).toBe('Tom & Jerry Ltd');
+  });
+
+  it('opens the editor of the row asked for, and that one alone', () => {
+    render(<ComposingSettings />);
+    fireEvent.click(within(rowOf('user7@alias.test')).getByTestId('signature-edit'));
+    expect(editors()).toHaveLength(1);
+    expect(within(rowOf('user7@alias.test')).getByRole('textbox')).toHaveValue('Sig 7');
+  });
+
+  it('saves the open row when another row opens', async () => {
+    render(<ComposingSettings />);
+    fireEvent.click(within(rowOf('user7@alias.test')).getByTestId('signature-edit'));
+    fireEvent.change(within(rowOf('user7@alias.test')).getByRole('textbox'), { target: { value: 'Sam at seven' } });
+    await act(async () => { fireEvent.click(within(rowOf('user9@alias.test')).getByTestId('signature-edit')); });
+    expect(updateIdentity).toHaveBeenCalledWith('id7', { htmlSignature: null, textSignature: 'Sam at seven' });
+    expect(editors()).toHaveLength(1);
+    expect(within(rowOf('user9@alias.test')).getByRole('textbox')).toHaveValue('Sig 9');
+  });
+
+  it('closes the open row with Done', () => {
+    render(<ComposingSettings />);
+    fireEvent.click(within(rowOf('user7@alias.test')).getByTestId('signature-edit'));
+    fireEvent.click(within(rowOf('user7@alias.test')).getByTestId('signature-edit'));
+    expect(editors()).toHaveLength(0);
+  });
+
+  it('filters the rows by address', () => {
+    render(<ComposingSettings />);
+    fireEvent.change(screen.getByTestId('signature-filter'), { target: { value: 'user12@' } });
+    expect(screen.getAllByTestId('address-signature').map((el) => el.getAttribute('data-address'))).toEqual(['user12@alias.test']);
+  });
+
+  it('keeps an editor per address up to three addresses, without a filter', () => {
+    useIdentityStore.setState({ identities: many(3) });
+    render(<ComposingSettings />);
+    expect(editors()).toHaveLength(3);
+    expect(screen.queryByTestId('signature-filter')).toBeNull();
   });
 });

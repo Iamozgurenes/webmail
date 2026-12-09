@@ -79,6 +79,19 @@
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
+    "web_app": {
+      "entry_title": "Saisissez le code affiché dans votre navigateur",
+      "code_label": "Code",
+      "continue": "Continuer",
+      "cancel": "Annuler",
+      "start_again": "Recommencer",
+      "wrong_code": "Code incorrect. {count, plural, one {Encore # essai} other {Encore # essais}}.",
+      "not_ready": "Terminez d'abord la connexion dans votre navigateur.",
+      "failed": "Connexion impossible. Réessayez.",
+      "expired": "Cette connexion a expiré.",
+      "display_title": "Saisissez ce code dans {app}",
+      "display_warning": "Saisissez-le uniquement dans {app} sur cet appareil. Ne donnez jamais ce code à personne."
+    },
     "oauth_completing": "Connexion en cours...",
     "oauth_error": {
       "title": "Échec de l'authentification",
@@ -216,12 +229,15 @@
     "show_fewer_tags": "Afficher moins",
     "folders": "Dossiers",
     "your_folders": "Vos dossiers",
+    "favorites": "Favoris",
     "create_folder": "Créer un dossier",
     "show_more": "Plus",
     "show_fewer": "Moins",
     "mail": "Messagerie",
     "nav_label": "Navigation",
     "add_app": "Apps",
+    "more_apps": "Plus",
+    "more_apps_marked": "Plus, avec de nouveaux éléments",
     "shared": "Partagé",
     "shared_account_hidden": "Masqué de la barre latérale. Réaffichez-le dans Paramètres › Mise en page.",
     "notifications_muted": "Notifications désactivées",
@@ -554,6 +570,7 @@
     "read": "Lu",
     "move": "Déplacer",
     "print": "Imprimer",
+    "print_all": "Tout imprimer",
     "view_source": "Voir la source",
     "fullscreen": "Plein écran",
     "exit_fullscreen": "Quitter le plein écran",
@@ -1288,6 +1305,7 @@
       "link_address": "Adresse du lien",
       "link_text": "Texte",
       "link_invalid": "L'adresse ne peut pas contenir d'espaces",
+      "link_unsupported": "Cette adresse ne peut pas être un lien. Pour un fichier ou un dossier réseau, écrivez le chemin en texte.",
       "table": "Tableau",
       "format_painter": "Reproduire la mise en forme",
       "clear_formatting": "Effacer la mise en forme",
@@ -1550,8 +1568,7 @@
     "edit_as_html": "Modifier en HTML",
     "edit_formatted": "Revenir à l'éditeur avec mise en forme",
     "html_source_label": "Signature en HTML",
-    "signature_size": "{bytes} octets utilisés sur {max}",
-    "signature_too_long": "Trop longue pour le serveur ({bytes} octets sur {max}). Raccourcissez-la."
+    "signature_refused": "Le serveur n'a pas accepté une signature aussi longue ({bytes} octets). Raccourcissez-la."
   },
   "retention_notice": {
     "line": "Les messages ici sont supprimés {count, plural, one {# jour} other {# jours}} après y avoir été déplacés."
@@ -2278,6 +2295,10 @@
       "always_light_mode": {
         "label": "Toujours afficher les e-mails en mode clair",
         "description": "Afficher les e-mails, et le texte que vous écrivez, sur fond clair même lorsque l'application est en mode sombre"
+      },
+      "always_collapse_quotes": {
+        "label": "Toujours réduire le texte cité",
+        "description": "Masque le texte cité derrière •••, même lorsqu'une réponse ou une signature le suit. Si l'option est désactivée, seule une citation en fin de message est réduite."
       },
       "external_content": {
         "label": "Contenu externe",
@@ -3541,8 +3562,9 @@
       },
       "reading_width": {
         "label": "Largeur de lecture",
-        "description": "Limite les lignes des messages à environ 80 caractères pour que vos yeux aient moins de chemin à faire.",
+        "description": "Empêche les messages de s'étirer sur les écrans larges pour que vos yeux aient moins de chemin à faire.",
         "full": "Pleine largeur",
+        "centered": "Centré",
         "comfortable": "Environ 80 caractères"
       },
       "reading_mask": {
@@ -4208,6 +4230,8 @@
     "hide_shared_account": "Masquer de la barre latérale",
     "move_shared_account_up": "Monter",
     "move_shared_account_down": "Descendre",
+    "add_to_favorites": "Ajouter aux favoris",
+    "remove_from_favorites": "Retirer des favoris",
     "mute_notifications": "Désactiver les notifications",
     "unmute_notifications": "Réactiver les notifications",
     "mute_account_notifications": "Désactiver les notifications de ce compte",
@@ -4435,6 +4459,8 @@
       "description": "La signature de votre organisation affiche ces informations. Remplissez-les une fois ; toutes les adresses depuis lesquelles vous envoyez les utilisent.",
       "preview": "Votre signature",
       "fields": {
+        "name_prefix": "Titre avant le nom",
+        "name_suffix": "Titre après le nom",
         "title": "Poste",
         "department": "Service",
         "phone": "Téléphone",
@@ -5223,6 +5249,12 @@
       "this_event": "Cet événement uniquement",
       "this_and_future": "Cet événement et les suivants",
       "all_events": "Tous les événements",
+      "edit_task_title": "Modifier la tâche récurrente",
+      "delete_task_question": "Supprimer la tâche récurrente ?",
+      "task_description": "Il s'agit d'une tâche récurrente. Quelles tâches souhaitez-vous modifier ?",
+      "this_task": "Cette tâche uniquement",
+      "this_and_future_tasks": "Cette tâche et les suivantes",
+      "all_tasks": "Toutes les tâches",
       "cancel": "Annuler",
       "save": "Enregistrer",
       "delete": "Supprimer",
@@ -5720,6 +5752,19 @@
     "week_all_days": "Afficher toute la semaine",
     "week_days_short": "{count, plural, one {# jour} other {# jours}}",
     "print": "Imprimer…"
+  },
+  "saved_searches": {
+    "title": "Recherches enregistrées",
+    "save": "Enregistrer la recherche",
+    "update": "Mettre à jour la recherche enregistrée",
+    "name": "Nom de la recherche",
+    "rename": "Renommer la recherche enregistrée",
+    "rename_item": "Renommer…",
+    "delete": "Supprimer la recherche enregistrée",
+    "confirm_delete": "Supprimer la recherche enregistrée « {name} » ?",
+    "actions": "Actions pour {name}",
+    "plugin_filter": "Retirez le filtre de l’extension pour enregistrer cette recherche.",
+    "account_scope": "Ouvrez un dossier du compte de messagerie actif pour enregistrer une recherche."
   },
   "advanced_search": {
     "title": "Recherche avancée",
@@ -6420,6 +6465,11 @@
   "event_from_mail": {
     "menu": "Créer un événement…",
     "link_line": "E-mail : {link}"
+  },
+  "save_as_template": {
+    "read_failed": "Impossible de lire le message. Réessayez.",
+    "images_dropped": "{count, plural, one {Une image n'a pas pu être chargée et a été laissée de côté.} other {# images n'ont pas pu être chargées et ont été laissées de côté.}}",
+    "too_large_to_sync": "Ce modèle dépasse les 8 Ko que le serveur conserve par modèle : il restera uniquement dans ce navigateur."
   },
   "free_busy_share": {
     "button": "Partager mes disponibilités avec {group}",
@@ -7466,6 +7516,12 @@
     "message_list": "Liste des messages",
     "reading_pane": "Volet de lecture",
     "name_unread": "{name}, {count} non lus",
+    "name_count": "{name}, {count}",
+    "app_signed_out": "Déconnecté de {name}",
+    "app_offline": "Pas de connexion à {name}",
+    "app_unknown": "Nombre de {name} inconnu",
+    "app_silent": "Pas de réponse de {name}",
+    "app_sign_in": "Se connecter dans un nouvel onglet",
     "expand_folder": "Développer {name}",
     "collapse_folder": "Réduire {name}",
     "resize_sidebar": "Redimensionner la barre latérale",
@@ -7529,6 +7585,7 @@
     "close": "Fermer",
     "unread": "Non lu",
     "unread_count": "Non lues : {count}",
+    "dismiss": "Ignorer",
     "level_error": "Erreur",
     "level_warning": "Avertissement"
   },
@@ -8064,7 +8121,11 @@
       "use_label": "Signature",
       "own": "Sa propre signature",
       "same_as": "La même que {address}",
-      "shared_note": "Utilise la signature de {address}. Modifiez-la là-bas."
+      "shared_note": "Utilise la signature de {address}. Modifiez-la là-bas.",
+      "edit": "Modifier",
+      "done": "Terminé",
+      "filter": "Filtrer les adresses",
+      "empty": "Aucune signature"
     },
     "search": {
       "addresses": "identité identités alias expéditeur adresse d'expédition adresse de l'expéditeur identity alias sender",
@@ -8720,5 +8781,242 @@
   "admin_access": {
     "label": "Les superutilisateurs de ce serveur peuvent ouvrir le tableau de bord d’administration",
     "help": "Les superutilisateurs de ce serveur se connectent au tableau de bord d’administration sans le mot de passe administrateur, comme ceux du serveur JMAP principal. N’activez cette option que pour un serveur que vous gérez vous-même."
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "Utilisateurs",
+        "extensions": "Extensions",
+        "system": "Système"
+      },
+      "labels": {
+        "dashboard": "Vue d'ensemble",
+        "settings": "Serveur",
+        "auth": "Authentification",
+        "branding": "Image de marque",
+        "policy": "Fonctions et paramètres",
+        "organisation": "Domaines et groupes",
+        "org-signatures": "Signatures",
+        "org-templates": "Modèles",
+        "org-security": "Sécurité",
+        "org-sharing": "Partage",
+        "org-labels": "Classification",
+        "org-proofreading": "Correction",
+        "org-team-mailboxes": "Boîtes d'équipe",
+        "org-calendars": "Calendriers",
+        "org-notices": "Avis",
+        "org-devices": "Appareils",
+        "plugins": "Plugins",
+        "themes": "Thèmes",
+        "marketplace": "Catalogue",
+        "version": "Mises à jour",
+        "telemetry": "Statistiques d'usage",
+        "monitoring": "Supervision",
+        "logs": "Journal d'audit"
+      },
+      "descriptions": {
+        "dashboard": "Ce que fait tourner ce Bulwark et ce qui demande votre attention",
+        "settings": "Comment ce Bulwark se connecte et ce que propose la page de connexion",
+        "auth": "OAuth, authentification unique, accès admin et sécurité des sessions",
+        "branding": "Logos, couleurs et informations sur l'entreprise, par domaine si besoin",
+        "policy": "Les fonctions dont disposent les utilisateurs, les paramètres qu'ils peuvent modifier et leurs valeurs de départ, pour tout le monde ou pour un domaine ou un groupe",
+        "organisation": "Donner leurs propres paramètres à certains domaines ou groupes, voir ce qui s'applique à un utilisateur et garder la politique dans un seul fichier",
+        "org-signatures": "La signature et la mention légale que porte chaque message",
+        "org-templates": "Les modèles que tout utilisateur peut choisir, et ce que les utilisateurs peuvent garder pour eux",
+        "org-security": "Avertissements pour le courrier venant de l'extérieur de l'organisation ou y partant, signalements d'hameçonnage, délais de déconnexion et connexions extérieures",
+        "org-sharing": "Étiquettes dans les boîtes partagées, délégués et récupération des éléments supprimés",
+        "org-labels": "Des classifications comme Interne ou Confidentiel que les utilisateurs choisissent en écrivant et qui arrivent avec le message",
+        "org-proofreading": "Vérification de l'orthographe et de la grammaire pendant la rédaction : obligatoire, désactivée ou au choix de l'utilisateur",
+        "org-team-mailboxes": "Notes et attribution dans les boîtes qu'un groupe partage",
+        "org-calendars": "Calendriers d'entreprise visibles par tous les utilisateurs, partage des disponibilités et absence dans le calendrier",
+        "org-notices": "Une annonce dans toutes les applications, et combien de temps la Corbeille et le Spam conservent le courrier",
+        "org-devices": "Ce que les utilisateurs peuvent enregistrer, imprimer ou conserver sur leurs appareils",
+        "plugins": "Plugins installés pour tous les utilisateurs, et ce que les utilisateurs peuvent installer eux-mêmes",
+        "themes": "Thèmes installés pour tous les utilisateurs, valeurs par défaut et ce que les utilisateurs peuvent choisir",
+        "marketplace": "Plugins et thèmes du répertoire d'extensions",
+        "version": "La version en cours et la vérification horaire des mises à jour",
+        "telemetry": "Le signal quotidien anonyme, désactivé tant que vous ne l'activez pas",
+        "monitoring": "Rapports d'erreurs, métriques, contrôles de santé et traçage pour vos propres outils",
+        "logs": "Qui a modifié quoi dans ce panneau, et quand"
+      },
+      "sections": {
+        "settings": {
+          "general": "Général",
+          "login": "Page de connexion",
+          "servers": "Serveurs JMAP",
+          "wopi": "Édition de documents",
+          "bimi": "Logos de marque",
+          "sender-check": "Vérification de l'expéditeur",
+          "logging": "Journalisation",
+          "sync": "Synchronisation des paramètres"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "Authentification unique",
+          "admin-access": "Accès admin",
+          "session": "Session et sécurité"
+        },
+        "branding": {
+          "scope": "Portée",
+          "images": "Images et logos",
+          "fonts": "Polices",
+          "pwa": "Progressive Web App",
+          "company": "Informations sur l'entreprise"
+        },
+        "policy": {
+          "features": "Fonctions",
+          "push-relays": "Relais push",
+          "recipient-directory": "Annuaire des destinataires",
+          "sidebar-apps": "Applications par défaut de la barre latérale",
+          "restrictions": "Paramètres verrouillés"
+        },
+        "organisation": {
+          "scopes": "Domaines et groupes",
+          "effective": "Politique effective",
+          "policy-file": "Fichier de politique"
+        },
+        "org-signatures": {
+          "signature": "Signature",
+          "details": "Informations utilisateur",
+          "disclaimer": "Mention légale"
+        },
+        "org-templates": {
+          "library": "Bibliothèque de l'organisation",
+          "user-templates": "Modèles personnels et d'équipe",
+          "vacation-templates": "Réponses d'absence"
+        },
+        "org-security": {
+          "external": "Courrier externe",
+          "phishing": "Signalements d'hameçonnage",
+          "sessions": "Sessions",
+          "third-party": "Trafic vers des tiers"
+        },
+        "org-sharing": {
+          "shared-tags": "Étiquettes partagées",
+          "delegates": "Délégués",
+          "recovery": "Récupérer des éléments supprimés"
+        },
+        "org-labels": {
+          "labels": "Classifications"
+        },
+        "org-proofreading": {
+          "proofreading": "Correction"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "Boîtes d'équipe"
+        },
+        "org-calendars": {
+          "company-calendars": "Calendriers d'entreprise",
+          "free-busy": "Partage des disponibilités",
+          "out-of-office": "Absence"
+        },
+        "org-notices": {
+          "announcement": "Annonce",
+          "retention": "Corbeille et spam"
+        },
+        "org-devices": {
+          "devices": "Téléchargements, impression et notifications",
+          "offline": "Mode hors ligne",
+          "registered": "Appareils enregistrés"
+        },
+        "plugins": {
+          "policy": "Plugins pour les utilisateurs",
+          "approvals": "Demandes d'approbation",
+          "installed": "Plugins installés"
+        },
+        "themes": {
+          "installed": "Thèmes installés",
+          "policy": "Politique des thèmes",
+          "offered": "Proposés aux utilisateurs"
+        },
+        "version": {
+          "status": "État",
+          "schedule": "Planification",
+          "source": "Source"
+        },
+        "telemetry": {
+          "status": "État",
+          "accounts": "Activité des comptes",
+          "endpoint": "Point de terminaison",
+          "payload": "Aperçu des données"
+        },
+        "monitoring": {
+          "errors": "Rapports d'erreurs",
+          "errors-today": "Erreurs du jour",
+          "metrics": "Métriques",
+          "health": "Contrôles de santé",
+          "tracing": "Traçage"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "Changer le mot de passe",
+      "sign_out": "Se déconnecter de l'administration",
+      "no_results": "Aucun résultat",
+      "read_only_title": "La configuration est en lecture seule",
+      "read_only_body": "ADMIN_CONFIG_READONLY est défini : vous pouvez consulter les paramètres ici, mais pas enregistrer de modifications. Modifiez-les plutôt dans les fichiers de configuration montés ou dans l'environnement.",
+      "pending_approvals": "{count, plural, one {# plugin en attente d'approbation} other {# plugins en attente d'approbation}}",
+      "loading_panel": "Chargement de l'administration…",
+      "auth_failed": "Échec de l'authentification admin"
+    },
+    "common": {
+      "revert": "Rétablir la valeur par défaut",
+      "source_env": "Défini dans l'environnement",
+      "source_admin": "Défini dans ce panneau",
+      "on": "Activé",
+      "off": "Désactivé",
+      "unsaved_changes": "Modifications non enregistrées",
+      "discard": "Abandonner",
+      "save_changes": "Enregistrer les modifications"
+    },
+    "dashboard": {
+      "warning_session_secret": "SESSION_SECRET n'est pas défini ou utilise une valeur par défaut. Les sessions ne sont pas sûres.",
+      "warning_admin_password": "ADMIN_PASSWORD est encore défini dans les variables d'environnement. Supprimez-le, le hachage est désormais stocké de façon sûre.",
+      "accounts": "Comptes",
+      "active_this_week": "Actifs cette semaine : {count}",
+      "plugins": "Plugins",
+      "awaiting_approval": "En attente d'approbation : {count}",
+      "themes": "Thèmes",
+      "version": "Version",
+      "up_to_date": "À jour",
+      "update_available": "v{version} disponible",
+      "server": "Serveur",
+      "application": "Application",
+      "storage": "Stockage",
+      "storage_local": "Fichiers locaux sur ce serveur",
+      "storage_unreachable": "Stockage partagé, injoignable",
+      "storage_shared": "{count, plural, one {Stockage partagé, # instance s'est signalée dans la dernière minute} other {Stockage partagé, # instances se sont signalées dans la dernière minute}}",
+      "jmap_server": "Serveur JMAP",
+      "last_login": "Dernière connexion admin",
+      "never": "Jamais",
+      "settings_sync": "Synchronisation des paramètres",
+      "settings_sync_description": "Synchronise les paramètres des utilisateurs entre appareils",
+      "oauth": "OAuth",
+      "oauth_description": "Fournisseur d'authentification OAuth",
+      "stalwart": "Intégration Stalwart",
+      "stalwart_description": "Fonctions du serveur de messagerie Stalwart",
+      "recent_activity": "Activité récente",
+      "no_activity": "Aucune activité enregistrée pour l'instant",
+      "all_entries": "Toutes les entrées"
+    },
+    "org": {
+      "applies_to": "S'applique à",
+      "everyone": "Tout le monde",
+      "manage_scopes": "Gérer les domaines et les groupes",
+      "scope_note": "Les modifications ici ne s'appliquent qu'à {scope}. Les paramètres que cette portée ne modifie pas viennent de Tout le monde.",
+      "matches_nobody": "ne correspond encore à personne",
+      "everyone_value": "Tout le monde :",
+      "inherited_value": "De Tout le monde :",
+      "use_everyone": "Utiliser la valeur de Tout le monde",
+      "lock": "Verrouiller",
+      "hide": "Masquer",
+      "restriction_hidden": "masqué",
+      "restriction_locked": "verrouillé",
+      "restriction_limited": "limité à {values}",
+      "restriction_free": "au choix des utilisateurs",
+      "loading": "Chargement",
+      "save": "Enregistrer",
+      "save_note": "Les utilisateurs reçoivent la modification sous 15 minutes"
+    }
   }
 }

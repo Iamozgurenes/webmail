@@ -910,10 +910,29 @@ function buildCoreApi(manifest: PluginManifest) {
        *  height, and closes on Escape or a click outside (null). Hosts
        *  without it ignore the option.
        *
+       *  `anchor: 'frame'` draws the popover beside the frame that called
+       *  openDialog instead - at its end side (right in LTR, left in RTL),
+       *  its bottom lined up with the frame's bottom, inside the window. No
+       *  click needed, so it stands at the same place when opened by
+       *  keyboard or again after another dialog. Meant for a slot's own
+       *  flyout (a `navigation-rail-bottom` button); from the background
+       *  frame, which has no place, the dialog is centred. Any other value
+       *  is ignored (centred).
+       *
+       *  `anchor: { left, top, right, bottom }` names a spot inside the
+       *  calling frame, in its own CSS pixels, as a plain object (copy a
+       *  tile's getBoundingClientRect() into one: a DOMRect's sides are
+       *  getters and do not survive the message): the popover stands below
+       *  it (above when only that fits), over the page, the frame keeping
+       *  its size. Meant for a menu of a tile in a top banner. Clamped to
+       *  the frame; from the background frame, or without four numbers,
+       *  centred. Like `trigger` and `frame`, the place is measured when
+       *  the dialog opens; the popover does not follow the frame after.
+       *
        *  `fill: true` gives the dialog (or the popover) a fixed height, as
        *  tall as the window lets it be up to 640 px, and the plugin's root
        *  fills it, for a chat whose input stays at the bottom. */
-      openDialog: (opts: { title?: string; slot: string; extraProps?: Record<string, unknown>; width?: number; anchor?: 'trigger'; fill?: boolean }) =>
+      openDialog: (opts: { title?: string; slot: string; extraProps?: Record<string, unknown>; width?: number; anchor?: 'trigger' | 'frame' | { left: number; top: number; right: number; bottom: number }; fill?: boolean }) =>
         callApi('ui.openDialog', [opts], 0) as Promise<unknown>,
       /** Shows one of this plugin's OWN slots ('plugin-notice' unless `slot`
        *  names another) as a notice in the toasts' stack at the bottom end
@@ -1011,9 +1030,20 @@ function buildCoreApi(manifest: PluginManifest) {
         callApi('ui.registerPrintTheme', [theme]) as Promise<{ warnings: string[] }>,
       /** Removes one of this plugin's print styles; printouts that used it go back to Standard. */
       unregisterPrintTheme: (id: string) => callApi('ui.unregisterPrintTheme', [id]) as Promise<void>,
-      /** Full pages with a button in the navigation bar; the `app-page` slot renders them. */
-      setPages: (pages: Array<{ id: string; title: string; icon?: string }>) =>
+      /**
+       * Full pages with a button in the navigation bar; the `app-page` slot
+       * renders them. `badge` puts a count on a page's entry, drawn like the
+       * mail's unread count (0 or none: no mark). Declaring the pages again
+       * replaces them, counts included.
+       */
+      setPages: (pages: Array<{ id: string; title: string; icon?: string; badge?: number }>) =>
         callApi('ui.setPages', [pages]) as Promise<void>,
+      /**
+       * Changes the count on one of this plugin's pages (set with setPages)
+       * without declaring the pages again. null or 0 removes it.
+       */
+      setPageBadge: (pageId: string, badge: number | null) =>
+        callApi('ui.setPageBadge', [pageId, badge]) as Promise<void>,
       /**
        * Moves this tab to one of this plugin's own pages (set with setPages),
        * e.g. from a dialog's link to the record its page shows. `path` is
@@ -1036,9 +1066,12 @@ function buildCoreApi(manifest: PluginManifest) {
       /**
        * Opens one of the user's tasks (an id from tasks.list) in Bulwark's
        * task editor, as a click on it in the calendar's task list does: for
-       * a plugin drawing the task view (calendar-task-view). Resolves to
-       * false when the calendar is not on screen or has not loaded the task.
-       * Needs ui:tasks or tasks:read; at most 20 a minute.
+       * a plugin drawing the task view (calendar-task-view). Where the
+       * calendar is not on screen, or has not loaded the task, the tab moves
+       * to the task view and the task opens there (webmails that say
+       * `openTaskAnywhere` in api.host.features; older ones resolve to false
+       * then). Resolves to false when the task view can't be opened or does
+       * not have the task. Needs ui:tasks or tasks:read; at most 20 a minute.
        */
       openTask: (taskId: string) => callApi('ui.openTask', [taskId]) as Promise<boolean>,
       /**

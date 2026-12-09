@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Loader2, ImageIcon, Upload, Trash2, Plus, X } from '@/components/icons';
 import { apiFetch, withBasePath } from '@/lib/browser-navigation';
-import { adminPageDef } from '@/lib/admin/admin-nav';
+
 import { useAdminUnsavedChanges } from '@/stores/admin-unsaved-store';
 import {
   BRAND_PALETTE_TOKENS,
@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { AdminPageHeader } from '@/components/admin/page-header';
 import { AdminBodySkeleton } from '@/components/boot-skeleton/admin-skeleton';
 import { AdminSaveBar } from '@/components/admin/save-bar';
-import { withEdit } from '@/lib/admin/edits';
+import { sameConfigValue, withEdit } from '@/lib/admin/edits';
 import { Badge } from '@/components/admin/badge';
 import { useAdminFeedback } from '@/components/admin/feedback';
 import { inputClass, RevertButton } from '@/components/admin/config-items';
@@ -29,6 +29,9 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { useConfirmDialog } from '@/hooks/use-confirm-dialog';
 import { useAdminUnsavedStore } from '@/stores/admin-unsaved-store';
 import { cssUrl, MAX_BLUR, MAX_DIM, usableBackgroundUrl } from '@/lib/login-backdrop';
+import { useAdminNavText } from '@/components/admin/admin-nav-text';
+import { checkThemeFonts, themeFontRows, themeFontsFromRows, type ThemeFontRow } from '@/lib/theme-fonts';
+import { ThemeFontsEditor } from '@/components/admin/theme-fonts-editor';
 
 interface ConfigEntry {
   value?: unknown;
@@ -145,7 +148,6 @@ const HOST_RE = /^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z
 // URLs, since we'd have no concrete subdomain to serve a file from.
 const EXACT_HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
-const PAGE = adminPageDef('branding');
 
 const chipClass = (selected: boolean) => cn(
   'h-8 px-3 rounded-md text-sm font-medium transition-colors',
@@ -153,8 +155,12 @@ const chipClass = (selected: boolean) => cn(
 );
 
 export function BrandingPage() {
+  const nav = useAdminNavText();
   const [config, setConfig] = useState<Record<string, ConfigEntry>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
+  // The fonts list (themeFonts) is one JSON value, edited apart from the text
+  // fields; null while it holds what is saved.
+  const [fontDraft, setFontDraft] = useState<ThemeFontRow[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -172,6 +178,14 @@ export function BrandingPage() {
     () => parseDomainBranding(config['domainBranding']?.value),
     [config],
   );
+
+  const savedFontRows = useMemo(() => themeFontRows(config['themeFonts']?.value), [config]);
+  const fontRows = fontDraft ?? savedFontRows;
+
+  function handleFontsChange(rows: ThemeFontRow[]) {
+    setFontDraft(sameConfigValue(themeFontsFromRows(rows), themeFontsFromRows(savedFontRows)) && rows.length === savedFontRows.length ? null : rows);
+    setMessage(null);
+  }
 
   // Drop selection if the host disappeared from the config (e.g. concurrent edit).
   useEffect(() => {
@@ -269,19 +283,28 @@ export function BrandingPage() {
   }
 
   async function handleSave() {
-    if (Object.keys(edits).length === 0) return;
+    if (Object.keys(edits).length === 0 && fontDraft === null) return;
     // The server drops a colour that isn't hex; say so before it does.
     const badColor = Object.entries(edits).find(([key, value]) => parsePaletteKey(key) && value.trim() && !isBrandPaletteColor(value));
     if (badColor) {
       setMessage({ type: 'error', text: `"${badColor[1].trim()}" is not a colour. Use a hex value like #0b3d91.` });
       return;
     }
+    // Fonts are set for every domain at once, so only the default scope edits them.
+    const fonts = fontDraft !== null && !selectedHost ? themeFontsFromRows(fontDraft) : null;
+    if (fonts) {
+      const checked = checkThemeFonts(fonts);
+      if ('error' in checked) {
+        setMessage({ type: 'error', text: checked.error });
+        return;
+      }
+    }
     setSaving(true);
     setMessage(null);
 
     const payload = selectedHost
       ? { domainBranding: buildUpdatedDomainBranding(edits) }
-      : edits;
+      : { ...edits, ...(fonts ? { themeFonts: fonts } : {}) };
 
     const res = await apiFetch('/api/admin/config', {
       method: 'PATCH',
@@ -297,6 +320,7 @@ export function BrandingPage() {
           : 'Branding updated. Changes visible on next page load.',
       });
       setEdits({});
+      setFontDraft(null);
       await fetchConfig();
     } else {
       const data = await res.json();
@@ -401,6 +425,7 @@ export function BrandingPage() {
         delete next[key];
         return next;
       });
+      if (key === 'themeFonts') setFontDraft(null);
       await fetchConfig();
     }
   }
@@ -472,11 +497,12 @@ export function BrandingPage() {
     requestLeave(() => {
       setSelectedHost(host);
       setEdits({});
+      setFontDraft(null);
       setMessage(null);
     }, 'branding');
   }
 
-  const hasEdits = Object.keys(edits).length > 0;
+  const hasEdits = Object.keys(edits).length > 0 || fontDraft !== null;
   const wildcardScope = !!selectedHost && !EXACT_HOST_RE.test(selectedHost);
 
   useAdminUnsavedChanges('branding', hasEdits);
@@ -486,7 +512,7 @@ export function BrandingPage() {
   if (loading) {
     return (
       <div>
-        <AdminPageHeader title={PAGE.label} description={PAGE.description} />
+        <AdminPageHeader title={nav.page('branding')} description={nav.description('branding')} />
         <AdminBodySkeleton status="Loading" />
       </div>
     );
@@ -544,14 +570,14 @@ export function BrandingPage() {
 
   return (
     <div>
-      <AdminPageHeader title={PAGE.label} description={PAGE.description} />
+      <AdminPageHeader title={nav.page('branding')} description={nav.description('branding')} />
 
       <ConfirmDialog {...confirmProps} />
 
       <div className="space-y-10">
         <SectionNav />
 
-        <SettingsSection id="scope" title="Scope">
+        <SettingsSection id="scope" title={nav.section('branding', 'scope')}>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => handleScopeChange(null)} aria-pressed={selectedHost === null} className={chipClass(selectedHost === null)}>
               Default
@@ -624,7 +650,7 @@ export function BrandingPage() {
           )}
         </SettingsSection>
 
-        <SettingsSection id="images" title="Images and logos" description="Upload a file or enter a URL. Supported formats: SVG, PNG, JPEG, WebP, ICO (max 2 MB)">
+        <SettingsSection id="images" title={nav.section('branding', 'images')} description="Upload a file or enter a URL. Supported formats: SVG, PNG, JPEG, WebP, ICO (max 2 MB)">
           {IMAGE_FIELDS.map(imageRow)}
         </SettingsSection>
 
@@ -679,6 +705,35 @@ export function BrandingPage() {
             <p className="text-xs text-muted-foreground" data-testid="branding-colors-default">
               Button colours are set per domain. Pick a domain under Scope, or add one.
             </p>
+          )}
+        </SettingsSection>
+
+        <SettingsSection
+          id="fonts"
+          title={nav.section('branding', 'fonts')}
+          description="Font files themes can use. A theme names the family, for example in --font-sans, and the webmail loads the files listed here. Each file must be on this site: a path like /fonts/brand.woff2, in .woff2, .woff, .ttf or .otf. A variable font takes a weight range like 100 900. The fonts apply to every domain."
+        >
+          {selectedHost ? (
+            <p className="text-sm text-muted-foreground">
+              Fonts are the same for every domain. Pick Default under Scope to change them.
+            </p>
+          ) : (
+            <>
+              {(config['themeFonts']?.source === 'admin' || config['themeFonts']?.source === 'env') && (
+                <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                  {config['themeFonts']?.source === 'admin' ? (
+                    <>
+                      <Badge tone="accent">admin</Badge>
+                      <span>Set here.</span>
+                      <RevertButton onClick={() => handleRevert('themeFonts')} />
+                    </>
+                  ) : (
+                    <span>Set by THEME_FONTS in the environment. Saving here replaces it.</span>
+                  )}
+                </div>
+              )}
+              <ThemeFontsEditor rows={fontRows} onChange={handleFontsChange} />
+            </>
           )}
         </SettingsSection>
 
@@ -741,7 +796,7 @@ export function BrandingPage() {
           />
         </SettingsSection>
 
-        <SettingsSection id="pwa" title="Progressive web app" description="Shown when users install the webmail to their home screen. Leave fields blank to fall back to the favicon and app name.">
+        <SettingsSection id="pwa" title={nav.section('branding', 'pwa')} description="Shown when users install the webmail to their home screen. Leave fields blank to fall back to the favicon and app name.">
           {PWA_IMAGE_FIELDS.map(imageRow)}
           {PWA_TEXT_FIELDS.map(field => textRow(field, field.placeholder))}
           {PWA_COLOR_FIELDS.map(field => {
@@ -775,7 +830,7 @@ export function BrandingPage() {
           })}
         </SettingsSection>
 
-        <SettingsSection id="company" title="Company information">
+        <SettingsSection id="company" title={nav.section('branding', 'company')}>
           {TEXT_FIELDS.map(field => textRow(field, 'placeholder' in field ? field.placeholder : field.key.includes('Url') ? 'https://...' : 'Enter value'))}
         </SettingsSection>
 
@@ -792,7 +847,7 @@ export function BrandingPage() {
         dirty={hasEdits}
         saving={saving}
         onSave={handleSave}
-        onDiscard={() => setEdits({})}
+        onDiscard={() => { setEdits({}); setFontDraft(null); }}
         note="Takes effect on the next page load"
       />
     </div>

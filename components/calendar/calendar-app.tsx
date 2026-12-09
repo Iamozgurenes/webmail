@@ -72,7 +72,7 @@ import { useEventUserEmails } from "@/hooks/use-event-user-emails";
 import { ResizeHandle } from "@/components/layout/resize-handle";
 import { EdgeDrawer } from "@/components/layout/edge-drawer";
 import { descriptionWithNote } from "@/lib/calendar-description";
-import { filterTasksByCalendars, taskSeriesId } from "@/lib/calendar-tasks";
+import { filterTasksByCalendars } from "@/lib/calendar-tasks";
 import { withoutUnsubscribedShares } from "@/lib/calendar-visibility";
 import { baseEventStoreId, isServerRecurrenceInstance, storeIdBeside } from "@/lib/recurrence-instances";
 import { deleteOccurrence, movedEvent, saveOccurrenceEdit, whenAfterMove, type EventEditorState } from "@/lib/recurrence-scope-edit";
@@ -149,13 +149,15 @@ import { CalendarPrint, type CalendarPrintContent } from "@/components/calendar/
 import { usePrintListener, usePrinting } from "@/components/print/print-root";
 import { requestPrint, usePrintStore } from "@/stores/print-store";
 import { useCollectionNames } from "@/hooks/use-collection-names";
+import { isRecurringTask, executeTaskScopeAction, type PendingTaskScopeAction } from "@/lib/calendar-task-scope";
 
-// `fromEditor`: asked on the way out of the event editor, which stays open
-// until a scope is picked, so Cancel goes back to it with the changes.
+// `fromEditor`: asked on the way out of the event or task editor, which stays
+// open until a scope is picked, so Cancel goes back to it with the changes.
 type PendingScopeAction =
   | { type: "edit"; event: CalendarEvent; updates: Partial<CalendarEvent>; editor?: EventEditorState; sendScheduling?: boolean; fromEditor?: boolean; note?: string }
   | { type: "delete"; event: CalendarEvent; sendScheduling?: boolean; fromEditor?: boolean }
-  | { type: "rsvp"; event: CalendarEvent; participantId: string; status: CalendarParticipant["participationStatus"]; sentBy?: string };
+  | { type: "rsvp"; event: CalendarEvent; participantId: string; status: CalendarParticipant["participationStatus"]; sentBy?: string }
+  | PendingTaskScopeAction;
 
 /**
  * Who a drag or resize of `event` reaches (#1752): the user as its
@@ -795,11 +797,12 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
   }, [isMobile, normalizedViewMode, navigatePrev, navigateNext]);
 
   const handleSelectDate = useCallback((date: Date) => {
-    // On mobile month view, tapping a date switches to day view on that day.
+    // On mobile month view, tapping a date shows that day in day view. It is
+    // a look at one day, not a view picked: not kept, not synced (#1953).
     if (isMobile && normalizedViewMode === "month") {
       jumpTo(date);
       setMobileReturnToMonth(true);
-      setViewMode("day");
+      showViewMode("day");
     } else {
       // A click in the grid selects the day without moving the view.
       setSelectedDate(date);
@@ -807,18 +810,20 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
     }
     // Close the narrow-pane sidebar overlay after the user picks a date.
     setNarrowSidebarOpen(false);
-  }, [setSelectedDate, jumpTo, isMobile, normalizedViewMode, setViewMode]);
+  }, [setSelectedDate, jumpTo, isMobile, normalizedViewMode, showViewMode]);
 
   // Clicking a date number in the week or month header opens that day in
   // the day view, as in Google Calendar.
   const handleOpenDay = useCallback((date: Date) => {
-    setMobileReturnToMonth(isMobile && normalizedViewMode === "month");
+    const drillDown = isMobile && normalizedViewMode === "month";
+    setMobileReturnToMonth(drillDown);
     jumpTo(date);
     setSelectedDate(date);
     setMiniMonth(date);
-    setViewMode("day");
+    if (drillDown) showViewMode("day");
+    else setViewMode("day");
     setNarrowSidebarOpen(false);
-  }, [jumpTo, setSelectedDate, setViewMode, isMobile, normalizedViewMode]);
+  }, [jumpTo, setSelectedDate, setViewMode, showViewMode, isMobile, normalizedViewMode]);
 
   // The mini calendar is a navigation control: unlike a click in the week or
   // month grid, which marks a day that is already on screen, picking a day
@@ -827,15 +832,15 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
     jumpTo(date);
     if (isMobile && normalizedViewMode === "month") {
       setMobileReturnToMonth(true);
-      setViewMode("day");
+      showViewMode("day");
     }
     setNarrowSidebarOpen(false);
-  }, [jumpTo, isMobile, normalizedViewMode, setViewMode]);
+  }, [jumpTo, isMobile, normalizedViewMode, showViewMode]);
 
   const navigateBackToMonth = useCallback(() => {
     setMobileReturnToMonth(false);
-    setViewMode("month");
-  }, [setViewMode]);
+    showViewMode("month");
+  }, [showViewMode]);
 
   // The mini calendar's arrows page only the mini calendar, as in Outlook,
   // Google and Apple Calendar: look at next month, then pick a day there,
@@ -921,10 +926,9 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
 
   const openEditTaskModal = useCallback((task: CalendarTask) => whenEditorsDiscarded(() => {
     closeEventPanelForTask();
-    // An occurrence or listed series opens the raw task it repeats.
-    const seriesId = taskSeriesId(task);
-    const master = useTaskStore.getState().tasks.find((t) => t.id === seriesId) ?? task;
-    setEditTask(master);
+    // The occurrence itself: the scope dialog needs its recurrenceId; saving
+    // finds the series through seriesId.
+    setEditTask(task);
     setShowTaskModal(true);
   }), [closeEventPanelForTask, whenEditorsDiscarded]);
 
@@ -949,6 +953,10 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
   // form stays open with what was typed.
   const handleSaveTask = useCallback(async (data: Partial<import("@/lib/jmap/types").CalendarTask>) => {
     if (!client) return false;
+    if (editTask && isRecurringTask(editTask)) {
+      setPendingScopeAction({ type: "edit_task", task: editTask, updates: data, fromEditor: true });
+      return false;
+    }
     let saved: boolean;
     try {
       saved = editTask
@@ -968,7 +976,15 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
   // A task delete can't be taken back: ask first (R3), then say how it went.
   const handleDeleteTask = useCallback(async (id: string) => {
     if (!client) return;
-    const task = taskStore.tasks.find((x) => x.id === id);
+    const task = editTask?.id === id ? editTask : taskStore.tasks.find((x) => x.id === id);
+    if (task && isRecurringTask(task)) {
+      setPendingScopeAction({
+        type: "delete_task",
+        task,
+        fromEditor: showTaskModal && editTask?.id === task.id,
+      });
+      return;
+    }
     const ok = await confirmAction({
       title: t("delete_dialog.task_title"),
       message: t("delete_dialog.task_message", { title: task?.title || t("tasks.no_title") }),
@@ -986,7 +1002,7 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
     toast.success(t("notifications.task_deleted"));
     setShowTaskModal(false);
     setEditTask(null);
-  }, [client, taskStore, confirmAction, describeError, t]);
+  }, [client, editTask, showTaskModal, taskStore, confirmAction, describeError, t]);
 
   // Del and the list's right-click Delete (pim-p3-10): at once, with Undo instead of a
   // question, as Mail does. Undo makes the task again from what it held.
@@ -1368,7 +1384,8 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
     }
   }, [events, client]);
 
-  const refetchCurrentRange = useCallback(async () => {
+  // `accountIds`: reload only these accounts' events (see fetchEvents).
+  const refetchCurrentRange = useCallback(async (accountIds?: string[]) => {
     if (!client || !activeAccountId) return;
     const { dateRange: currentRange } = useCalendarStore.getState();
     if (!currentRange) return;
@@ -1376,7 +1393,8 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
       await fetchAllAccountsEventsFn(accountClients, currentRange.start, currentRange.end);
       return;
     }
-    await fetchEvents(client, currentRange.start, currentRange.end);
+    if (accountIds) await fetchEvents(client, currentRange.start, currentRange.end, { accountIds });
+    else await fetchEvents(client, currentRange.start, currentRange.end);
   }, [client, fetchEvents, multiAccountEnabled, accountClients, activeAccountId, fetchAllAccountsEventsFn]);
 
   // Intercept browser refresh gestures (F5, Ctrl/Cmd+R, pull-to-refresh)
@@ -1459,7 +1477,8 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
           // false: a plugin stopped it and said why; the form stays open.
           if (!(await updateEvent(client, editEvent.id, data, sendSchedulingMessages))) return;
           if (data.start) {
-            focusCalendarOnEvent({ start: data.start });
+            // An all-day event keeps the hours in view (#1970).
+            focusCalendarOnEvent({ start: data.start, showWithoutTime: data.showWithoutTime ?? editEvent.showWithoutTime });
           }
           toast.success(t("notifications.event_updated"));
         } else {
@@ -1724,6 +1743,23 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
       await submitRsvp(event.id, participantId, status, scope === "this" ? "occurrence" : "series", sentBy);
       return;
     }
+    if (pendingScopeAction.type === "edit_task" || pendingScopeAction.type === "delete_task") {
+      const action = pendingScopeAction;
+      setPendingScopeAction(null);
+      try {
+        // false: a plugin stopped it and said why; keep the editor open.
+        if (!(await executeTaskScopeAction(client, taskStore, action, scope))) return;
+        if (action.fromEditor) {
+          setShowTaskModal(false);
+          setEditTask(null);
+        }
+        toast.success(t(action.type === "delete_task" ? "notifications.task_deleted" : "notifications.task_updated"));
+      } catch (error) {
+        debug.error("Failed to execute task scope action:", error);
+        toast.error(describeError(error, t(action.type === "delete_task" ? "notifications.task_delete_error" : "notifications.task_save_error")));
+      }
+      return;
+    }
     const { type, event, sendScheduling, fromEditor } = pendingScopeAction;
     const updates = type === "edit" ? pendingScopeAction.updates : undefined;
     const editor = type === "edit" ? pendingScopeAction.editor : undefined;
@@ -1771,7 +1807,9 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
         toast.success(t("notifications.event_deleted"));
       }
       try {
-        await refetchCurrentRange();
+        // The series' account only: the calendars shared with the user
+        // didn't change (#1857).
+        await refetchCurrentRange([event.accountId ?? client.getCalendarsAccountId()]);
       } catch {
         debug.error("Failed to refresh calendar after scope operation");
       }
@@ -1782,7 +1820,7 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
       }
       toast.error(describeError(error, t(type === "delete" ? "notifications.event_delete_error" : "notifications.event_error")));
     }
-  }, [client, pendingScopeAction, updateEvent, deleteEvent, createEvent, findMasterEvent, userEmailsFor, resolveContactName, refetchCurrentRange, submitRsvp, describeError, t, tOffline]);
+  }, [client, pendingScopeAction, taskStore, updateEvent, deleteEvent, createEvent, findMasterEvent, userEmailsFor, resolveContactName, refetchCurrentRange, submitRsvp, describeError, t, tOffline]);
 
   // When a moved event happens, as the move question names it: its day,
   // and its times for a timed one.
@@ -3172,12 +3210,27 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
       {renderWebcalAccountPicker()}
       <RecurrenceScopeDialog
         isOpen={!!pendingScopeAction}
-        actionType={pendingScopeAction?.type || "edit"}
+        actionType={
+          pendingScopeAction?.type === "delete" || pendingScopeAction?.type === "delete_task"
+            ? "delete"
+            : pendingScopeAction?.type === "rsvp"
+            ? "rsvp"
+            : "edit"
+        }
+        itemType={
+          pendingScopeAction?.type === "edit_task" || pendingScopeAction?.type === "delete_task"
+            ? "task"
+            : "event"
+        }
         note={pendingScopeAction?.type === "delete" && pendingScopeAction.sendScheduling
           && userOrganizes(pendingScopeAction.event, userEmailsFor(pendingScopeAction.event))
           ? t("participants.cancel_notification")
           : pendingScopeAction?.type === "edit" ? pendingScopeAction.note : undefined}
-        eventTitle={pendingScopeAction?.event.title || t("events.no_title")}
+        eventTitle={
+          pendingScopeAction?.type === "edit_task" || pendingScopeAction?.type === "delete_task"
+            ? pendingScopeAction.task.title || t("tasks.no_title")
+            : pendingScopeAction?.event.title || t("events.no_title")
+        }
         onSelect={handleScopeSelect}
         onClose={() => setPendingScopeAction(null)}
       />
@@ -3200,7 +3253,7 @@ export function CalendarApp({ linkSegments: routeSegments, surface = "calendar" 
             kind="calendar"
             collectionName={shownName.calendar(cal)}
             shareWith={cal.shareWith}
-            ownAccountId={client.getAccountId()}
+            ownAccountId={cal.isShared && cal.accountId ? cal.accountId : client.getAccountId()}
             onShare={async (principalId, rights) => {
               await shareCalendar(client, cal.id, principalId, rights as CalendarRights | null);
             }}

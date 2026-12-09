@@ -614,6 +614,35 @@ describe('applyEmailDarkMode', () => {
     expect(doc.getElementById('btn')!.style.getPropertyPriority('background-color')).toBe('important');
   });
 
+  // A mail with its own dark styles paints its page and the column on it in
+  // one dark colour and keeps the gutter on the page. Lifting the page off a
+  // white one it never sits on left the column as a darker card on grey.
+  describe('with the mail\'s own dark styles on', () => {
+    const page = '<table id="page" style="width:100%;background-color:#141616"><tr><td style="padding:0 16px">' +
+      '<table id="column" style="background-color:#141616"><tr><td>Hi</td></tr></table></td></tr></table>';
+    const renderOwn = (body: string, ownDarkStyles: boolean) => {
+      const doc = frameDoc();
+      doc.body.innerHTML = body;
+      applyEmailDarkMode(doc, { canvas: surface, ownDarkStyles });
+      return doc;
+    };
+
+    it('keeps the mail\'s dark page and the column on it one colour', () => {
+      const doc = renderOwn(page, true);
+      expect(seenBehind(doc.getElementById('page')!)).toEqual(seenBehind(doc.getElementById('column')!));
+    });
+
+    it('lifts the same dark block off the page in a mail without dark styles', () => {
+      const doc = renderOwn(page, false);
+      expect(seenBehind(doc.getElementById('page')!)).not.toEqual(seenBehind(doc.getElementById('column')!));
+    });
+
+    it('still lifts a dark button off a light card', () => {
+      const doc = renderOwn('<div style="background-color:#ffffff"><a id="btn" style="background-color:#111111;color:#ffffff">Go</a></div>', true);
+      expect(contrastRatio(bgOf(doc.getElementById('btn')!), seenBehind(doc.getElementById('btn')!.parentElement!))).toBeGreaterThanOrEqual(1.8);
+    });
+  });
+
   it('un-hides the body', () => {
     const doc = render('<p>hi</p>');
     expect(doc.documentElement.classList.contains(DARK_PENDING_CLASS)).toBe(false);
@@ -709,6 +738,51 @@ describe('applyEmailDarkMode', () => {
     const once = [bgOf(doc.getElementById('a')!), colorOf(doc.getElementById('t')!)];
     applyEmailDarkMode(doc, { canvas: surface });
     expect([bgOf(doc.getElementById('a')!), colorOf(doc.getElementById('t')!)]).toEqual(once);
+  });
+
+  // #1948: the browser copies the colours the selection has at that moment.
+  describe('on copy', () => {
+    const frames: FrameRequestCallback[] = [];
+    const copy = (doc: Document, read: () => void) => {
+      doc.addEventListener('copy', read, { once: true });
+      doc.dispatchEvent(new (doc.defaultView as unknown as typeof window).Event('copy', { bubbles: true }));
+    };
+    const nextFrame = () => frames.splice(0).forEach((frame) => frame(0));
+    const mail = () => render('<div id="card" style="background-color:#fff"><p id="p" style="color:#1a1a1a">Hello</p></div>');
+
+    afterEach(() => {
+      frames.length = 0;
+      vi.restoreAllMocks();
+    });
+    const holdFrames = () => vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => frames.push(frame));
+
+    it('hands the browser the mail\'s own colours and shows the dark ones again by the next frame', () => {
+      holdFrames();
+      const doc = mail();
+      const p = doc.getElementById('p')!;
+      const card = doc.getElementById('card')!;
+      const dark = [colorOf(p), bgOf(card)];
+      expect(dark[0]).not.toEqual(c('rgb(26, 26, 26)'));
+
+      let copied: Rgba[] = [];
+      copy(doc, () => { copied = [colorOf(p), bgOf(card)]; });
+      expect(copied).toEqual([c('rgb(26, 26, 26)'), WHITE]);
+      expect(p.style.getPropertyPriority('color')).toBe('');
+
+      nextFrame();
+      expect([colorOf(p), bgOf(card)]).toEqual(dark);
+    });
+
+    it('stays dark after two copies within one frame', () => {
+      holdFrames();
+      const doc = mail();
+      const p = doc.getElementById('p')!;
+      const dark = colorOf(p);
+      copy(doc, () => {});
+      copy(doc, () => {});
+      nextFrame();
+      expect(colorOf(p)).toEqual(dark);
+    });
   });
 
   const onCanvas = (canvas: Rgba, body: string) => {

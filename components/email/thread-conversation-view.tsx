@@ -7,10 +7,11 @@ import { EMAIL_SANITIZE_CONFIG, TRANSPARENT_BLOCKED_PIXEL, blockExternalResource
 import { gateLinkClick, linkCheckActive, linkText, resolveExternalLink } from "@/lib/plugin-hook-result";
 import { HELD_LINK_CSS, holdFrameLinks, releaseFrameLinks } from "@/lib/email-frame-links";
 import { gateMessageLink } from "@/lib/link-gate-holder";
+import { gateAppLinkClick, isPlainLinkClick, openCheckedLink } from "@/lib/sidebar-app-links";
 import { stripBidiControls } from "@/lib/bidi";
 import { requestInternalMailto } from "@/lib/protocol-handlers/mailto";
 import { emailListDate } from "@/lib/email-date";
-import { getRenderableHtmlBody } from "@/lib/email-body-selection";
+import { getPlainTextBody, getRenderableHtmlBody } from "@/lib/email-body-selection";
 import { findVerificationCode, verificationCodeBodyText } from "@/lib/verification-code";
 import { VerificationCodeChip } from "./verification-code-chip";
 import { StructuredMailCards } from "./structured-mail/structured-mail-cards";
@@ -21,14 +22,14 @@ import { ExternalSenderChip } from "./external-sender-chip";
 import { ReceivedLabelChip } from "./received-label-chip";
 import { ImportanceChip } from "./importance-chip";
 import { collectReferencedCids, isEmbeddedInBody, isReportPart, normalizeCid, rewriteCidReferences } from "@/lib/attachment-visibility";
-import { collapsePlainTextQuotes, setupQuoteCollapse } from "@/lib/quote-collapse";
+import { collapsePlainTextQuotes, groupNativeReplyQuote, setupQuoteCollapse } from "@/lib/quote-collapse";
 import { measureEmailFrameHeight } from "@/lib/email-frame-height";
 import { forwardFrameKeys } from "@/lib/email-frame-keys";
 import { fitEmailBodyWidth } from "@/lib/email-fit-width";
 import { mailLanguage } from "@/lib/mail-language";
 import { htmlToReadableText } from "@/lib/html-to-readable-text";
 import { pauseAnimatedImages } from "@/lib/animated-images";
-import { applyMailTextSize, mailFitOptions } from "@/lib/mail-reading";
+import { applyMailTextSize, mailFitOptions, plainReadingMeasure } from "@/lib/mail-reading";
 import { useMailReading } from "@/hooks/use-mail-reading";
 import { useRemoteContentProxyBase } from "@/hooks/use-remote-content-proxy";
 import { DARK_PENDING_CLASS, EMAIL_DARK_CANVAS, applyEmailDarkMode, emailDarkModeCss, readSurfaceColor } from "@/lib/email-dark-mode";
@@ -38,7 +39,8 @@ import { Avatar } from "@/components/ui/avatar";
 import { useSenderWarning } from "@/hooks/use-sender-warning";
 import { useBrandDomain } from "@/hooks/use-brand-domain";
 import { Button } from "@/components/ui/button";
-import { formatDate, formatFileSize, cn, cleanPreview } from "@/lib/utils";
+import { formatDate, formatFileSize, cn } from "@/lib/utils";
+import { cleanMailListPreview } from "@/lib/mail-list-preview";
 import { IconButton } from "@/components/ui/icon-button";
 import { MailConversationSkeleton } from "@/components/boot-skeleton/mail-skeleton";
 import {
@@ -554,7 +556,7 @@ function EmailCard({
           </div>
           {!isExpanded && density !== 'extra-compact' && (
             <p dir="auto" className="text-sm text-muted-foreground mt-1 line-clamp-2">
-              {cleanPreview(email.preview) || t('email_viewer.no_preview_available')}
+              {cleanMailListPreview(email.preview) || t('email_viewer.no_preview_available')}
             </p>
           )}
         </div>
@@ -669,18 +671,19 @@ function EmailCard({
               email={email}
               blobSource={blobSource}
               onPrint={onPrint}
-              hasExtra={readerActions.length > 0}
               className="w-auto h-8 px-2 flex-shrink-0 rounded-md border border-border"
               iconClassName="w-4 h-4"
-            >
-              <PluginActions
-                surface="reader-actions"
-                variant="menu"
-                context={plugin.idProps}
-                target={plugin.actionTarget}
-                mailboxRole={mailboxRole ?? null}
-              />
-            </ConversationMessageMenu>
+              renderExtraActions={readerActions.length > 0 ? (closeMenu) => (
+                <PluginActions
+                  surface="reader-actions"
+                  variant="menu"
+                  context={plugin.idProps}
+                  target={plugin.actionTarget}
+                  mailboxRole={mailboxRole ?? null}
+                  onRan={closeMenu}
+                />
+              ) : undefined}
+            />
           </div>
         </div>
       )}
@@ -744,6 +747,8 @@ export function ConversationEmailBody({
   const watermark = useWatermarkText(email);
   const wopiStatus = useWopiStatus(true);
   const hideInlineImageAttachments = useSettingsStore((state) => state.hideInlineImageAttachments);
+  // "Always collapse quoted text" (Settings > Reading).
+  const alwaysCollapseQuotes = useSettingsStore((state) => state.alwaysCollapseQuotes);
   const emailAlwaysLightMode = useSettingsStore((state) => state.emailAlwaysLightMode);
   const plainTextFont = useSettingsStore((state) => state.plainTextFont);
   const reading = useMailReading({ wide: onCard });
@@ -856,7 +861,7 @@ export function ConversationEmailBody({
     // blocking, like any other mail body (#797).
     if (pluginBody.html) {
       const withCids = rewriteCidReferences(pluginBody.html, { ...cidBlobUrls, ...pluginBody.cidUrls }, TRANSPARENT_BLOCKED_PIXEL);
-      const { html, blockedExternalContent } = sanitizeEmailBodyForIframe(withCids, !allowExternal, remoteProxyBase);
+      const { html, blockedExternalContent } = sanitizeEmailBodyForIframe(groupNativeReplyQuote(withCids), !allowExternal, remoteProxyBase);
       if (blockedExternalContent) {
         if (!hasBlockedContent) setHasBlockedContent(true);
         return { html: collapseBlockedImageContainers(html), isHtml: true };
@@ -868,7 +873,7 @@ export function ConversationEmailBody({
         html: collapsePlainTextQuotes(plainTextToSafeHtml(pluginBody.text, 'text-primary hover:underline'), {
           show: t('email_viewer.show_quoted_text'),
           hide: t('email_viewer.hide_quoted_text'),
-        }),
+        }, { always: alwaysCollapseQuotes }),
         isHtml: false,
       };
     }
@@ -882,6 +887,7 @@ export function ConversationEmailBody({
         if (email.attachments) {
           htmlContent = rewriteCidReferences(htmlContent, cidBlobUrls, TRANSPARENT_BLOCKED_PIXEL);
         }
+        htmlContent = groupNativeReplyQuote(htmlContent);
 
         let blockedExternalContent = false;
 
@@ -926,7 +932,7 @@ export function ConversationEmailBody({
           html: collapsePlainTextQuotes(plainTextToSafeHtml(text, 'text-primary hover:underline'), {
             show: t('email_viewer.show_quoted_text'),
             hide: t('email_viewer.hide_quoted_text'),
-          }),
+          }, { always: alwaysCollapseQuotes }),
           isHtml: false,
         };
       }
@@ -945,26 +951,23 @@ export function ConversationEmailBody({
   // `hasBlockedContent` is only read to skip a redundant setState; as a
   // dependency it would re-run the sanitizer once the banner shows.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [email, allowExternal, remoteProxyBase, cidBlobUrls, pluginBody, t]);
+  }, [email, allowExternal, remoteProxyBase, cidBlobUrls, pluginBody, t, alwaysCollapseQuotes]);
 
   // "Show mail as plain text" (Settings > Accessibility): the message's own
   // text/plain part, or a readable conversion of the HTML.
   const mailViewMode = useSettingsStore((state) => state.mailViewMode);
   const shownContent = useMemo(() => {
     if (mailViewMode !== 'plain' || !formattedContent.isHtml) return formattedContent;
-    const textPart = !pluginBody.html ? email.textBody?.[0] : undefined;
-    let text = textPart?.partId && textPart.partId !== email.htmlBody?.[0]?.partId && (textPart.type || 'text/plain').toLowerCase() === 'text/plain'
-      ? email.bodyValues?.[textPart.partId]?.value ?? null
-      : null;
+    let text = !pluginBody.html ? getPlainTextBody(email, true) : null;
     if (!text?.trim()) text = htmlToReadableText(formattedContent.html);
     return {
       html: collapsePlainTextQuotes(plainTextToSafeHtml(text, 'text-primary hover:underline'), {
         show: t('email_viewer.show_quoted_text'),
         hide: t('email_viewer.hide_quoted_text'),
-      }),
+      }, { always: alwaysCollapseQuotes }),
       isHtml: false,
     };
-  }, [mailViewMode, formattedContent, pluginBody.html, email, t]);
+  }, [mailViewMode, formattedContent, pluginBody.html, email, t, alwaysCollapseQuotes]);
   const emailContent = useMemo(
     () => (phishingMarked ? { ...shownContent, html: turnOffLinks(shownContent.html, { title: tPhishing('link_off'), note: tPhishing('link_off_note') }) } : shownContent),
     [shownContent, phishingMarked, tPhishing],
@@ -1068,7 +1071,7 @@ export function ConversationEmailBody({
       setupQuoteCollapse(doc, {
         show: t('email_viewer.show_quoted_text'),
         hide: t('email_viewer.hide_quoted_text'),
-      }, () => resize());
+      }, () => resize(), { always: useSettingsStore.getState().alwaysCollapseQuotes });
       // Text size and minimum size, before the first resize.
       applyMailTextSize(doc, {
         factor: reading.textFactor,
@@ -1087,12 +1090,20 @@ export function ConversationEmailBody({
         // Fit desktop-width mail to the screen before measuring: the transform
         // leaves the layout height untouched, so scale the box by hand.
         // Phones always; any screen with "Fit wide mail" on.
-        const scale = fitEmailBodyWidth(doc, reading.fitWidth ? mailFitOptions(true, true) : {});
+        const scale = fitEmailBodyWidth(doc, { ...(reading.fitWidth ? mailFitOptions(true, true) : {}), readingMeasure: reading.comfortableWidth });
         iframe.style.height = Math.ceil(measureEmailFrameHeight(doc) * scale) + 'px';
       };
       resize();
       const ro = new ResizeObserver(resize);
       ro.observe(doc.body);
+      let frameWidth = iframe.clientWidth;
+      const frameRo = new ResizeObserver(() => {
+        if (iframe.contentDocument !== doc) { frameRo.disconnect(); return; }
+        if (iframe.clientWidth === frameWidth) return;
+        frameWidth = iframe.clientWidth;
+        resize();
+      });
+      frameRo.observe(iframe);
       doc.querySelectorAll('a, area').forEach((a) => {
         a.setAttribute('target', '_blank');
         a.setAttribute('rel', 'noopener noreferrer');
@@ -1116,8 +1127,10 @@ export function ConversationEmailBody({
         ev.preventDefault();
         ev.stopPropagation();
         if (!isOpenableLinkHref(href)) return;
+        const plain = isPlainLinkClick(ev);
         void resolveExternalLink({ href, target: link.getAttribute('target') ?? undefined, emailId: email.id, text: linkText(link) })
-          .then((target) => { if (target) window.open(target, '_blank', 'noopener,noreferrer'); });
+          // An admin inline app's link opens the app in its pane (email-viewer's gate).
+          .then((target) => { if (target) openCheckedLink(target, plain); });
       };
       doc.addEventListener('click', onLinkClick, true);
       doc.addEventListener('auxclick', onLinkClick, true);
@@ -1135,7 +1148,7 @@ export function ConversationEmailBody({
     } catch {
       // contentDocument may be inaccessible under stricter sandboxes; ignore.
     }
-  }, [t, isDark, allowExternal, email.id, selectionMenu.openRef, reading.textFactor, reading.minFontSize, reading.overrideStyles, reading.fitWidth, reading.pauseImages]);
+  }, [t, isDark, allowExternal, email.id, selectionMenu.openRef, reading.textFactor, reading.minFontSize, reading.overrideStyles, reading.fitWidth, reading.comfortableWidth, reading.pauseImages]);
 
   // Set the frame up once its document has parsed, as the reader does:
   // the load event also waits for every picture, and the links stay
@@ -1360,13 +1373,13 @@ export function ConversationEmailBody({
               "[&_table]:border-collapse [&_td]:p-2 [&_th]:p-2",
               "[&_img]:max-w-full [&_img]:h-auto"
             )}
-            style={{ whiteSpace: 'pre-wrap', ...(plainTextFont === 'mono' && { fontFamily: 'ui-monospace, "SF Mono", Consolas, monospace' }), fontSize: reading.plainFontSize(13), ...(reading.comfortableWidth && { maxWidth: '80ch', marginInline: 'auto' }) }}
+            style={{ whiteSpace: 'pre-wrap', ...(plainTextFont === 'mono' && { fontFamily: 'ui-monospace, "SF Mono", Consolas, monospace' }), fontSize: reading.plainFontSize(13), ...(reading.comfortableWidth && { maxWidth: plainReadingMeasure(plainTextFont === 'mono'), marginInline: 'auto' }) }}
             data-plugin-source="email-body"
             data-email-id={email.id}
             onContextMenu={(e) => selectionMenu.onElementContextMenu(e, email.id)}
             // A plain-text body renders in the page, not the iframe: its
             // links go through the link check here.
-            onClick={(e) => gateLinkClick(e, { emailId: email.id })}
+            onClick={(e) => gateAppLinkClick(e, { emailId: email.id })}
             onAuxClick={(e) => gateLinkClick(e, { emailId: email.id })}
             dangerouslySetInnerHTML={plainBodyHtml}
           />

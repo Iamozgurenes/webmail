@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Calendar, CalendarEvent } from '@/lib/jmap/types';
 import { useCalendarStore } from '@/stores/calendar-store';
 import { useAuthStore } from '@/stores/auth-store';
-import { useSettingsStore } from '@/stores/settings-store';
+import { readLocalSettingStamps, useSettingsStore } from '@/stores/settings-store';
 import { useToastStore } from '@/stores/toast-store';
 import { useTaskStore } from '@/stores/task-store';
 import { usePolicyStore } from '@/stores/policy-store';
@@ -734,12 +734,9 @@ describe('CalendarApp creating in the month view', () => {
     fireEvent.pointerUp(thursday, { ...mouse, clientX: 450, clientY: 80 });
     const quick = await screen.findByRole('dialog', { name: 'quick_create.aria_label' });
     fireEvent.click(within(quick).getByRole('button', { name: 'quick_create.more_options' }));
-    const dates = await waitFor(() => {
-      const found = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="date"]')).map((input) => input.value);
-      expect(found.length).toBeGreaterThan(1);
-      return found;
-    });
-    expect(dates.slice(0, 2)).toEqual(['2026-10-15', '2026-10-16']);
+    const editor = within(await screen.findByRole('dialog', { name: 'events.create' }));
+    expect(editor.getByLabelText('form.start_date')).toHaveValue('10/15/2026');
+    expect(editor.getByLabelText('form.end_date')).toHaveValue('10/16/2026');
   });
 
   it('offers no new event in the month view without a calendar that can take one', () => {
@@ -764,6 +761,19 @@ describe('CalendarApp creating in the month view', () => {
     fireEvent.click(day);
     expect(screen.queryByRole('dialog', { name: 'quick_create.aria_label' })).toBeNull();
     expect(useCalendarStore.getState().viewMode).toBe('day');
+  });
+
+  // The synced view is the one the user picks; a look at one day from the
+  // phone's month view must not move the other devices to Day (#1953).
+  it('does not take a phone tap into a day as a view picked', () => {
+    media.mobile = true;
+    media.desktop = false;
+    setUp([], 'month');
+    const before = readLocalSettingStamps().calendarView;
+    renderApp();
+    fireEvent.click(monthCell(/October 15, 2026/)!);
+    expect(useCalendarStore.getState().viewMode).toBe('day');
+    expect(readLocalSettingStamps().calendarView).toBe(before);
   });
 });
 

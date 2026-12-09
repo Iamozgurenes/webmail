@@ -27,6 +27,11 @@ interface EmailHoverActionsProps {
    * a conversation row is unread while any of its messages is.
    */
   unread?: boolean;
+  /**
+   * Whether the row counts as starred, when that isn't the message's own state:
+   * a conversation row is starred while any of its messages is.
+   */
+  starred?: boolean;
   /** A conversation row's tags: every tag any of its messages has. */
   tagIds?: string[];
   backgroundClassName?: string;
@@ -45,8 +50,9 @@ interface EmailHoverActionsProps {
   /** Role of the folder the row is listed in; plugin buttons can be limited to some. */
   mailboxRole?: string | null;
   /**
-   * Keep the actions on the row's first 40px line rather than centred on the
-   * whole row, as Gmail does when attachment chips make the row taller.
+   * Keep the actions on the row's first line (--list-item-height) rather than
+   * centred on the whole row, as Gmail does when attachment chips make the
+   * row taller.
    */
   pinToFirstLine?: boolean;
 }
@@ -153,6 +159,7 @@ function reserveRowRoom(actions: HTMLDivElement | null): (() => void) | void {
 export function EmailHoverActions({
   email,
   unread,
+  starred,
   tagIds,
   backgroundClassName = "bg-muted",
   onToggleStar,
@@ -205,7 +212,7 @@ export function EmailHoverActions({
   const tagPickerOpen = tagMenu.contextMenu.isOpen;
 
   const isUnread = unread ?? !email.keywords?.$seen;
-  const isStarred = email.keywords?.$flagged;
+  const isStarred = starred ?? email.keywords?.$flagged;
   const currentTagIds = tagIds ?? getEmailTagIds(email.keywords);
   const hoverBackgroundClassName = backgroundClassName;
 
@@ -284,7 +291,11 @@ export function EmailHoverActions({
         className={cn(
           "transition-colors duration-100 text-muted-foreground hover:bg-black/5 dark:hover:bg-white/10",
           // Gmail's are round 40px targets that darken rather than change hue.
-          mountainView ? "p-2 rounded-full hover:text-foreground" : cn("p-1.5 rounded-md", className),
+          // On a row's first line they fill its height, so a compact row
+          // (28 or 32px) holds them whole and centred (#2018).
+          mountainView
+            ? cn("rounded-full hover:text-foreground", pinToFirstLine && hoverActionsMode !== 'floating' ? "grid place-items-center h-full max-h-10 aspect-square" : "p-2")
+            : cn("p-1.5 rounded-md", className),
         )}
       >
         <DisplayIcon
@@ -389,8 +400,16 @@ export function EmailHoverActions({
     // menu open) stays drawn around the strip instead of fading out under its
     // edge, which in dark mode read as a lighter strip on the blue (mail-p3-14).
     <div
-      className={cn("absolute z-10 items-center", pinToFirstLine && "h-10", visibilityClass)}
-      style={{ insetInlineEnd: STRIP_INSET, top: STRIP_INSET, bottom: pinToFirstLine ? undefined : STRIP_INSET }}
+      className={cn("absolute z-10 items-center", visibilityClass)}
+      style={{
+        insetInlineEnd: STRIP_INSET,
+        top: STRIP_INSET,
+        // On the first line: the row's line height (--list-item-height,
+        // 28 to 48px in Mountain View), so the buttons sit centred on it
+        // and the chips below stay clear (#2018).
+        bottom: pinToFirstLine ? undefined : STRIP_INSET,
+        height: pinToFirstLine ? `calc(var(--list-item-height, 40px) - 2 * ${STRIP_INSET})` : undefined,
+      }}
       data-hover-strip=""
       ref={reserveRowRoom}
     >

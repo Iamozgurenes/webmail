@@ -79,6 +79,19 @@
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
+    "web_app": {
+      "entry_title": "Add meg a böngészőben látható kódot",
+      "code_label": "Kód",
+      "continue": "Tovább",
+      "cancel": "Mégse",
+      "start_again": "Újrakezdés",
+      "wrong_code": "Hibás kód. {count, plural, one {Még # próbálkozás} other {Még # próbálkozás}}.",
+      "not_ready": "Előbb fejezd be a bejelentkezést a böngészőben.",
+      "failed": "A bejelentkezés nem sikerült. Próbáld újra.",
+      "expired": "Ez a bejelentkezés lejárt.",
+      "display_title": "Add meg ezt a kódot itt: {app}",
+      "display_warning": "Csak ezen az eszközön add meg itt: {app}. Soha senkinek ne add át ezt a kódot."
+    },
     "oauth_completing": "Bejelentkezés befejezése...",
     "oauth_error": {
       "title": "Hitelesítés sikertelen",
@@ -216,6 +229,7 @@
     "show_fewer_tags": "Kevesebb megjelenítése",
     "folders": "Mappák",
     "your_folders": "Saját mappák",
+    "favorites": "Kedvencek",
     "create_folder": "Mappa létrehozása",
     "show_more": "Több",
     "show_fewer": "Kevesebb",
@@ -227,6 +241,8 @@
     "mail": "Levelek",
     "nav_label": "Navigáció",
     "add_app": "Alkalmazások",
+    "more_apps": "Több",
+    "more_apps_marked": "Több, új elemekkel",
     "scheduled": "Ütemezett",
     "unified_all_unread": "Összes olvasatlan",
     "unified_all_starred": "Összes csillagozott",
@@ -554,6 +570,7 @@
     "read": "Olvasott",
     "move": "Áthelyezés",
     "print": "Nyomtatás",
+    "print_all": "Összes nyomtatása",
     "view_source": "Forrás megtekintése",
     "fullscreen": "Teljes képernyő",
     "exit_fullscreen": "Kilépés a teljes képernyőből",
@@ -1288,6 +1305,7 @@
       "link_address": "Hivatkozás címe",
       "link_text": "Szöveg",
       "link_invalid": "A cím nem tartalmazhat szóközt",
+      "link_unsupported": "Ez a cím nem lehet hivatkozás. Fájlhoz vagy hálózati mappához írja be az elérési utat szövegként.",
       "table": "Táblázat",
       "format_painter": "Formátum másolása",
       "clear_formatting": "Formázás törlése",
@@ -1550,8 +1568,7 @@
     "edit_as_html": "Szerkesztés HTML-ként",
     "edit_formatted": "Vissza a formázó szerkesztőhöz",
     "html_source_label": "Aláírás HTML-ként",
-    "signature_size": "{bytes} / {max} bájt felhasználva",
-    "signature_too_long": "Túl hosszú a szervernek ({bytes} / {max} bájt). Rövidítse le."
+    "signature_refused": "A szerver nem fogadott el ilyen hosszú aláírást ({bytes} bájt). Rövidítse le."
   },
   "retention_notice": {
     "line": "Az itt lévő üzenetek az ide helyezésük után {count, plural, one {# nappal} other {# nappal}} törlődnek."
@@ -2281,6 +2298,10 @@
       "always_light_mode": {
         "label": "E-mailek mindig világos módban",
         "description": "Az e-mailek és az Ön által írt szöveg megjelenítése világos háttéren akkor is, ha az alkalmazás sötét módban van"
+      },
+      "always_collapse_quotes": {
+        "label": "Idézett szöveg összecsukása mindig",
+        "description": "Az idézett szöveget a ••• mögé rejti akkor is, ha válasz vagy aláírás követi. Kikapcsolva csak az üzenet végén álló idézet csukódik össze."
       },
       "external_content": {
         "label": "Külső tartalom",
@@ -3541,8 +3562,9 @@
       },
       "reading_width": {
         "label": "Olvasási szélesség",
-        "description": "Az üzenetek sorait körülbelül 80 karakterre korlátozza, hogy a szemnek ne kelljen messzire követnie a sort.",
+        "description": "Nem engedi, hogy az üzenetek szétnyúljanak a széles képernyőn, így a szemnek nem kell messzire követnie a sort.",
         "full": "Teljes szélesség",
+        "centered": "Középre igazítva",
         "comfortable": "Körülbelül 80 karakter"
       },
       "reading_mask": {
@@ -4208,6 +4230,8 @@
     "hide_shared_account": "Elrejtés az oldalsávról",
     "move_shared_account_up": "Mozgatás fel",
     "move_shared_account_down": "Mozgatás le",
+    "add_to_favorites": "Hozzáadás a kedvencekhez",
+    "remove_from_favorites": "Eltávolítás a kedvencek közül",
     "mute_notifications": "Értesítések némítása",
     "unmute_notifications": "Értesítések bekapcsolása",
     "mute_account_notifications": "Fiók értesítéseinek némítása",
@@ -4435,6 +4459,8 @@
       "description": "A szervezeted aláírása ezeket az adatokat mutatja. Egyszer kell kitöltened; minden cím, amelyről küldesz, ezeket használja.",
       "preview": "Az aláírásod",
       "fields": {
+        "name_prefix": "Név előtti cím",
+        "name_suffix": "Név utáni cím",
         "title": "Beosztás",
         "department": "Részleg",
         "phone": "Telefon",
@@ -5223,6 +5249,12 @@
       "this_event": "Csak ez az esemény",
       "this_and_future": "Ez és a következő események",
       "all_events": "Minden esemény",
+      "edit_task_title": "Ismétlődő feladat szerkesztése",
+      "delete_task_question": "Törli az ismétlődő feladatot?",
+      "task_description": "Ez egy ismétlődő feladat. Mely feladatokat szeretné módosítani?",
+      "this_task": "Csak ez a feladat",
+      "this_and_future_tasks": "Ez és a következő feladatok",
+      "all_tasks": "Összes feladat",
       "cancel": "Mégse",
       "save": "Mentés",
       "delete": "Törlés",
@@ -5776,6 +5808,11 @@
     "menu": "Esemény létrehozása…",
     "link_line": "E-mail: {link}"
   },
+  "save_as_template": {
+    "read_failed": "Nem sikerült beolvasni az üzenetet. Próbálja újra.",
+    "images_dropped": "{count, plural, one {Egy képet nem sikerült betölteni, ezért kimaradt.} other {# képet nem sikerült betölteni, ezért kimaradtak.}}",
+    "too_large_to_sync": "Ez a sablon nagyobb annál a 8 KB-nál, amennyit a szerver sablononként tárol, ezért csak ebben a böngészőben marad meg."
+  },
   "free_busy_share": {
     "button": "Szabad/foglalt időim megosztása ezzel: {group}",
     "already": "Szabad/foglalt idői meg vannak osztva ezzel: {group}",
@@ -6035,6 +6072,19 @@
     "stop_sharing_confirm": "Megosztás leállítása",
     "stopped_sharing": "{name} már nem fér hozzá ehhez: {item}",
     "stop_sharing_failed": "Nem sikerült leállítani a(z) {item} megosztását"
+  },
+  "saved_searches": {
+    "title": "Mentett keresések",
+    "save": "Keresés mentése",
+    "update": "Mentett keresés frissítése",
+    "name": "Keresés neve",
+    "rename": "Mentett keresés átnevezése",
+    "rename_item": "Átnevezés…",
+    "delete": "Mentett keresés törlése",
+    "confirm_delete": "Törli a(z) „{name}” mentett keresést?",
+    "actions": "Műveletek: {name}",
+    "plugin_filter": "A keresés mentéséhez távolítsa el a bővítmény szűrőjét.",
+    "account_scope": "Keresés mentéséhez nyisson meg egy mappát az aktív levelezési fiókban."
   },
   "advanced_search": {
     "title": "Speciális keresés",
@@ -7466,6 +7516,12 @@
     "message_list": "Üzenetlista",
     "reading_pane": "Olvasóablak",
     "name_unread": "{name}, {count} olvasatlan",
+    "name_count": "{name}, {count}",
+    "app_signed_out": "Kijelentkezve: {name}",
+    "app_offline": "Nincs kapcsolat: {name}",
+    "app_unknown": "{name}: a szám ismeretlen",
+    "app_silent": "{name} nem válaszol",
+    "app_sign_in": "Bejelentkezés új lapon",
     "expand_folder": "{name} kibontása",
     "collapse_folder": "{name} összecsukása",
     "resize_sidebar": "Oldalsáv átméretezése",
@@ -7529,6 +7585,7 @@
     "close": "Bezárás",
     "unread": "Olvasatlan",
     "unread_count": "{count} olvasatlan",
+    "dismiss": "Elutasítás",
     "level_error": "Hiba",
     "level_warning": "Figyelmeztetés"
   },
@@ -8064,7 +8121,11 @@
       "use_label": "Aláírás",
       "own": "Saját aláírás",
       "same_as": "Ugyanaz, mint: {address}",
-      "shared_note": "A(z) {address} aláírását használja. Ott szerkesztheti."
+      "shared_note": "A(z) {address} aláírását használja. Ott szerkesztheti.",
+      "edit": "Szerkesztés",
+      "done": "Kész",
+      "filter": "Címek szűrése",
+      "empty": "Nincs aláírás"
     },
     "search": {
       "addresses": "identitás identitások álnév alias feladó feladó címe feladócím identity alias sender",
@@ -8720,5 +8781,242 @@
   "admin_access": {
     "label": "A kiszolgáló szuperfelhasználói megnyithatják az adminisztrációs felületet",
     "help": "A kiszolgáló szuperfelhasználói az adminisztrátori jelszó nélkül jelentkeznek be az adminisztrációs felületre, ahogy a fő JMAP-kiszolgáló szuperfelhasználói is. Csak olyan kiszolgálónál kapcsolja be, amelyet Ön üzemeltet."
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "Felhasználók",
+        "extensions": "Kiegészítők",
+        "system": "Rendszer"
+      },
+      "labels": {
+        "dashboard": "Áttekintés",
+        "settings": "Szerver",
+        "auth": "Hitelesítés",
+        "branding": "Arculat",
+        "policy": "Funkciók és beállítások",
+        "organisation": "Tartományok és csoportok",
+        "org-signatures": "Aláírások",
+        "org-templates": "Sablonok",
+        "org-security": "Biztonság",
+        "org-sharing": "Megosztás",
+        "org-labels": "Besorolás",
+        "org-proofreading": "Helyesírás-ellenőrzés",
+        "org-team-mailboxes": "Csapat-postafiókok",
+        "org-calendars": "Naptárak",
+        "org-notices": "Közlemények",
+        "org-devices": "Eszközök",
+        "plugins": "Bővítmények",
+        "themes": "Témák",
+        "marketplace": "Piactér",
+        "version": "Frissítések",
+        "telemetry": "Használati statisztika",
+        "monitoring": "Felügyelet",
+        "logs": "Auditnapló"
+      },
+      "descriptions": {
+        "dashboard": "Mit futtat ez a Bulwark, és mi igényel figyelmet",
+        "settings": "Hogyan kapcsolódik ez a Bulwark, és mit kínál a bejelentkezési oldal",
+        "auth": "OAuth, egyszeri bejelentkezés, adminisztrátori hozzáférés és munkamenet-biztonság",
+        "branding": "Logók, színek és cégadatok, szükség esetén tartományonként",
+        "policy": "Milyen funkciókat kapnak a felhasználók, mely beállításokat módosíthatják, és mivel indulnak, mindenkinek vagy egy tartománynak vagy csoportnak",
+        "organisation": "Saját beállítások egyes tartományoknak vagy csoportoknak, mi vonatkozik egy felhasználóra, és a teljes szabályzat egy fájlban",
+        "org-signatures": "Az aláírás és a jogi nyilatkozat, amely minden üzenetben szerepel",
+        "org-templates": "Sablonok, amelyeket minden felhasználó választhat, és amit a felhasználók a sajátjukból megtarthatnak",
+        "org-security": "Figyelmeztetések a szervezeten kívülről érkező és oda küldött levelekhez, adathalászat-jelentések, kijelentkezési idők és külső kapcsolatok",
+        "org-sharing": "Címkék a megosztott postafiókokban, meghatalmazottak és a törölt elemek visszaállítása",
+        "org-labels": "Besorolások, például Belső vagy Bizalmas, amelyeket a felhasználók íráskor választanak, és amelyek az üzenettel együtt érkeznek",
+        "org-proofreading": "Helyesírás- és nyelvtan-ellenőrzés íráskor: kötelező, kikapcsolt vagy a felhasználóra bízott",
+        "org-team-mailboxes": "Jegyzetek és hozzárendelés a csoport által megosztott postafiókokban",
+        "org-calendars": "Céges naptárak, amelyeket minden felhasználó lát, szabad/foglalt megosztás és távollét a naptárban",
+        "org-notices": "Közlemény az összes alkalmazásban, és hogy a Kuka és a Spam meddig őrzi a leveleket",
+        "org-devices": "Mit menthetnek, nyomtathatnak vagy tárolhatnak a felhasználók az eszközeiken",
+        "plugins": "Minden felhasználónak telepített bővítmények, és amit a felhasználók maguk telepíthetnek",
+        "themes": "Minden felhasználónak telepített témák, alapértelmezések, és amit a felhasználók választhatnak",
+        "marketplace": "Bővítmények és témák a kiegészítők katalógusából",
+        "version": "A futó verzió és az óránkénti frissítéskeresés",
+        "telemetry": "A névtelen napi életjel, kikapcsolva, amíg be nem kapcsolja",
+        "monitoring": "Hibajelentések, metrikák, állapot-ellenőrzések és nyomkövetés a saját eszközeihez",
+        "logs": "Ki mit módosított ezen a felületen, és mikor"
+      },
+      "sections": {
+        "settings": {
+          "general": "Általános",
+          "login": "Bejelentkezési oldal",
+          "servers": "JMAP-szerverek",
+          "wopi": "Dokumentumszerkesztés",
+          "bimi": "Márkalogók",
+          "sender-check": "Feladó-ellenőrzés",
+          "logging": "Naplózás",
+          "sync": "Beállítások szinkronizálása"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "Egyszeri bejelentkezés",
+          "admin-access": "Adminisztrátori hozzáférés",
+          "session": "Munkamenet és biztonság"
+        },
+        "branding": {
+          "scope": "Hatókör",
+          "images": "Képek és logók",
+          "fonts": "Betűtípusok",
+          "pwa": "Progressive Web App",
+          "company": "Cégadatok"
+        },
+        "policy": {
+          "features": "Funkciók",
+          "push-relays": "Push-továbbítók",
+          "recipient-directory": "Címzettjegyzék",
+          "sidebar-apps": "Alapértelmezett oldalsáv-alkalmazások",
+          "restrictions": "Zárolt beállítások"
+        },
+        "organisation": {
+          "scopes": "Tartományok és csoportok",
+          "effective": "Érvényes szabályzat",
+          "policy-file": "Szabályzatfájl"
+        },
+        "org-signatures": {
+          "signature": "Aláírás",
+          "details": "Felhasználói adatok",
+          "disclaimer": "Jogi nyilatkozat"
+        },
+        "org-templates": {
+          "library": "Szervezeti sablontár",
+          "user-templates": "Személyes és csapatsablonok",
+          "vacation-templates": "Távolléti válaszok"
+        },
+        "org-security": {
+          "external": "Külső levelek",
+          "phishing": "Adathalászat-jelentések",
+          "sessions": "Munkamenetek",
+          "third-party": "Külső szolgáltatások forgalma"
+        },
+        "org-sharing": {
+          "shared-tags": "Megosztott címkék",
+          "delegates": "Meghatalmazottak",
+          "recovery": "Törölt elemek visszaállítása"
+        },
+        "org-labels": {
+          "labels": "Besorolások"
+        },
+        "org-proofreading": {
+          "proofreading": "Helyesírás-ellenőrzés"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "Csapat-postafiókok"
+        },
+        "org-calendars": {
+          "company-calendars": "Céges naptárak",
+          "free-busy": "Szabad/foglalt megosztás",
+          "out-of-office": "Távollét"
+        },
+        "org-notices": {
+          "announcement": "Közlemény",
+          "retention": "Kuka és Spam"
+        },
+        "org-devices": {
+          "devices": "Letöltés, nyomtatás és értesítések",
+          "offline": "Offline mód",
+          "registered": "Regisztrált eszközök"
+        },
+        "plugins": {
+          "policy": "Bővítmények a felhasználóknak",
+          "approvals": "Jóváhagyási kérelmek",
+          "installed": "Telepített bővítmények"
+        },
+        "themes": {
+          "installed": "Telepített témák",
+          "policy": "Témaszabályzat",
+          "offered": "Felkínálva a felhasználóknak"
+        },
+        "version": {
+          "status": "Állapot",
+          "schedule": "Ütemezés",
+          "source": "Forrás"
+        },
+        "telemetry": {
+          "status": "Állapot",
+          "accounts": "Fióktevékenység",
+          "endpoint": "Végpont",
+          "payload": "Adatok előnézete"
+        },
+        "monitoring": {
+          "errors": "Hibajelentés",
+          "errors-today": "Mai hibák",
+          "metrics": "Metrikák",
+          "health": "Állapot-ellenőrzések",
+          "tracing": "Nyomkövetés"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "Jelszó módosítása",
+      "sign_out": "Kijelentkezés az adminisztrációból",
+      "no_results": "Nincs találat",
+      "read_only_title": "A konfiguráció csak olvasható",
+      "read_only_body": "Az ADMIN_CONFIG_READONLY be van állítva, ezért itt megtekintheti a beállításokat, de nem mentheti a módosításokat. Módosítsa őket inkább a csatolt konfigurációs fájlokban vagy a környezetben.",
+      "pending_approvals": "{count, plural, one {# bővítmény jóváhagyásra vár} other {# bővítmény jóváhagyásra vár}}",
+      "loading_panel": "Az adminisztrációs felület betöltése…",
+      "auth_failed": "Sikertelen adminisztrátori hitelesítés"
+    },
+    "common": {
+      "revert": "Visszaállítás alapértelmezettre",
+      "source_env": "A környezetben beállítva",
+      "source_admin": "Ezen a felületen beállítva",
+      "on": "Be",
+      "off": "Ki",
+      "unsaved_changes": "Nem mentett módosítások",
+      "discard": "Elvetés",
+      "save_changes": "Módosítások mentése"
+    },
+    "dashboard": {
+      "warning_session_secret": "A SESSION_SECRET nincs beállítva, vagy alapértelmezett értéket használ. A munkamenetek nem biztonságosak.",
+      "warning_admin_password": "Az ADMIN_PASSWORD még be van állítva a környezeti változókban. Távolítsa el, a hash már biztonságosan tárolva van.",
+      "accounts": "Fiókok",
+      "active_this_week": "{count} aktív ezen a héten",
+      "plugins": "Bővítmények",
+      "awaiting_approval": "{count} jóváhagyásra vár",
+      "themes": "Témák",
+      "version": "Verzió",
+      "up_to_date": "Naprakész",
+      "update_available": "v{version} elérhető",
+      "server": "Szerver",
+      "application": "Alkalmazás",
+      "storage": "Tárhely",
+      "storage_local": "Helyi fájlok ezen a szerveren",
+      "storage_unreachable": "Megosztott tár, nem érhető el",
+      "storage_shared": "{count, plural, one {Megosztott tár, # példány jelentkezett az elmúlt percben} other {Megosztott tár, # példány jelentkezett az elmúlt percben}}",
+      "jmap_server": "JMAP-szerver",
+      "last_login": "Utolsó adminisztrátori bejelentkezés",
+      "never": "Soha",
+      "settings_sync": "Beállítások szinkronizálása",
+      "settings_sync_description": "Felhasználói beállítások szinkronizálása az eszközök között",
+      "oauth": "OAuth",
+      "oauth_description": "OAuth-hitelesítésszolgáltató",
+      "stalwart": "Stalwart-integráció",
+      "stalwart_description": "A Stalwart levelezőszerver funkciói",
+      "recent_activity": "Legutóbbi tevékenység",
+      "no_activity": "Még nincs rögzített tevékenység",
+      "all_entries": "Összes bejegyzés"
+    },
+    "org": {
+      "applies_to": "Érvényes erre",
+      "everyone": "Mindenki",
+      "manage_scopes": "Tartományok és csoportok kezelése",
+      "scope_note": "Az itt végzett módosítások csak erre vonatkoznak: {scope}. Azok a beállítások, amelyeket ez a hatókör nem módosít, a Mindenki hatókörből származnak.",
+      "matches_nobody": "még senkire sem illik",
+      "everyone_value": "Mindenki:",
+      "inherited_value": "Örökölve (Mindenki):",
+      "use_everyone": "Mindenki értékének használata",
+      "lock": "Zárolás",
+      "hide": "Elrejtés",
+      "restriction_hidden": "rejtett",
+      "restriction_locked": "zárolt",
+      "restriction_limited": "csak: {values}",
+      "restriction_free": "a felhasználók választanak",
+      "loading": "Betöltés",
+      "save": "Mentés",
+      "save_note": "A felhasználók 15 percen belül megkapják a módosítást"
+    }
   }
 }

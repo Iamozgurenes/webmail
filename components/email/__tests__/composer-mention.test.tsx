@@ -124,14 +124,21 @@ vi.mock('@/stores/contact-store', () => {
     // Matches anywhere, as the real one does.
     getAutocomplete: (query: string) => addressBook.entries.filter((e) =>
       `${e.name} ${e.email}`.toLowerCase().includes(query.toLowerCase())),
-    getGroupMembers: () => [],
+    getGroupRecipients: () => [],
     addToTrustedSendersBook: async () => {},
   };
   const hook = (sel?: (s: typeof state) => unknown) =>
     typeof sel === 'function' ? sel(state) : state;
   hook.getState = () => state;
   hook.setState = (p: Partial<typeof state>) => Object.assign(state, p);
-  return { useContactStore: hook };
+  return {
+    useContactStore: hook,
+    // The real helpers; an empty address book never reaches the second.
+    findContactByAddress: (contacts: typeof state.contacts, email: string) =>
+      contacts.find((c: { emails?: Record<string, { address: string }> }) =>
+        Object.values(c.emails ?? {}).some((e) => e.address.toLowerCase() === email.toLowerCase())) ?? null,
+    getContactNameOnly: () => '',
+  };
 });
 
 vi.mock('@/stores/template-store', () => {

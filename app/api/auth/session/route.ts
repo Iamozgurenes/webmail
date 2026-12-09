@@ -14,6 +14,7 @@ import {
 } from '@/lib/stalwart/auth-context';
 import { accountSlotFromBody } from '@/lib/stalwart/credentials';
 import { configManager } from '@/lib/admin/config-manager';
+import { passwordSignInDisabled } from '@/lib/auth/password-sign-in';
 import { isPublicHttpUrl } from '@/lib/security/url-guard';
 import { recordLogin } from '@/lib/telemetry/login-tracker';
 import { parseJmapServers, resolveTrustedJmapUrl } from '@/lib/admin/jmap-servers';
@@ -202,9 +203,7 @@ export async function POST(request: NextRequest) {
         { status: 409 },
       );
     }
-    const oauthEnabled = configManager.get<boolean>('oauthEnabled', false);
-    const oauthOnly = configManager.get<boolean>('oauthOnly', false);
-    if (oauthEnabled && oauthOnly && !configManager.get<boolean>('oauthPasswordFallbackEnabled', false)) {
+    if (passwordSignInDisabled()) {
       return NextResponse.json({ error: 'Basic authentication is disabled' }, { status: 403 });
     }
 

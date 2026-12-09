@@ -76,6 +76,19 @@
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
+    "web_app": {
+      "entry_title": "הזינו את הקוד מהדפדפן",
+      "code_label": "קוד",
+      "continue": "המשך",
+      "cancel": "ביטול",
+      "start_again": "התחלה מחדש",
+      "wrong_code": "קוד שגוי. {count, plural, one {נותר ניסיון אחד} two {נותרו שני ניסיונות} other {נותרו # ניסיונות}}.",
+      "not_ready": "סיימו קודם את הכניסה בדפדפן.",
+      "failed": "הכניסה נכשלה. נסו שוב.",
+      "expired": "תוקף הכניסה הזו פג.",
+      "display_title": "הזינו את הקוד הזה ב־{app}",
+      "display_warning": "הזינו אותו רק ב־{app} במכשיר הזה. לעולם אל תמסרו את הקוד הזה לאף אחד."
+    },
     "oauth_completing": "משלים כניסה...",
     "oauth_error": {
       "title": "האימות נכשל",
@@ -207,12 +220,15 @@
     "show_fewer_tags": "הצג פחות",
     "folders": "תיקיות",
     "your_folders": "התיקיות שלך",
+    "favorites": "מועדפים",
     "create_folder": "יצירת תיקייה",
     "show_more": "עוד",
     "show_fewer": "פחות",
     "mail": "דוֹאַר",
     "nav_label": "ניווט",
     "add_app": "אפליקציות",
+    "more_apps": "עוד",
+    "more_apps_marked": "עוד, עם פריטים חדשים",
     "unified_inbox": "תיבת דואר מאוחדת",
     "unified_sent": "הכל נשלח",
     "unified_drafts": "הכל טיוטות",
@@ -482,6 +498,7 @@
     "mark_unread": "סמן כלא נקרא",
     "mark_read": "סמן כנקרא",
     "print": "הדפס",
+    "print_all": "הדפסת הכול",
     "view_source": "צפה במקור",
     "fullscreen": "מסך מלא",
     "exit_fullscreen": "יציאה ממסך מלא",
@@ -1232,6 +1249,7 @@
       "link_address": "כתובת הקישור",
       "link_text": "טקסט",
       "link_invalid": "הכתובת לא יכולה להכיל רווחים",
+      "link_unsupported": "הכתובת הזו לא יכולה להיות קישור. לקובץ או לתיקיית רשת, כתבו את הנתיב כטקסט.",
       "table": "טבלה",
       "format_painter": "העתק עיצוב",
       "clear_formatting": "ניקוי עיצוב",
@@ -1494,8 +1512,7 @@
     "edit_as_html": "עריכה כ־HTML",
     "edit_formatted": "חזרה לעורך העיצוב",
     "html_source_label": "חתימה כ־HTML",
-    "signature_size": "בשימוש {bytes} מתוך {max} בתים",
-    "signature_too_long": "ארוכה מדי עבור השרת ({bytes} מתוך {max} בתים). קצרו אותה."
+    "signature_refused": "השרת לא קיבל חתימה ארוכה כל כך ({bytes} בתים). קצרו אותה."
   },
   "retention_notice": {
     "line": "ההודעות כאן נמחקות {count, plural, one {יום אחד} two {יומיים} other {# ימים}} אחרי שהועברו לכאן."
@@ -2182,6 +2199,10 @@
       "always_light_mode": {
         "label": "הצג תמיד הודעות דוא\"ל במצב קל",
         "description": "הצגת הודעות, והטקסט שאתה כותב, על רקע בהיר גם כשהאפליקציה במצב כהה"
+      },
+      "always_collapse_quotes": {
+        "label": "כווץ תמיד טקסט מצוטט",
+        "description": "מסתיר טקסט מצוטט מאחורי ••• גם כשמופיעות אחריו תשובה או חתימה. כשההגדרה כבויה, מכווץ רק ציטוט שבסוף ההודעה."
       },
       "external_content": {
         "label": "תוכן חיצוני",
@@ -3486,8 +3507,9 @@
       },
       "reading_width": {
         "label": "רוחב קריאה",
-        "description": "מגביל את השורות בהודעות לכ-80 תווים, כדי שהעיניים לא יצטרכו לנוע רחוק.",
+        "description": "מונע מהודעות להתפרס על פני מסכים רחבים, כדי שהעיניים לא יצטרכו לנוע רחוק.",
         "full": "רוחב מלא",
+        "centered": "ממורכז",
         "comfortable": "כ-80 תווים"
       },
       "reading_mask": {
@@ -4297,6 +4319,8 @@
       "description": "החתימה של הארגון שלך מציגה את הפרטים האלה. מלא אותם פעם אחת; כל כתובת שאתה שולח ממנה משתמשת בהם.",
       "preview": "החתימה שלך",
       "fields": {
+        "name_prefix": "תואר לפני השם",
+        "name_suffix": "תואר אחרי השם",
         "title": "תפקיד",
         "department": "מחלקה",
         "phone": "טלפון",
@@ -5085,6 +5109,12 @@
       "this_event": "אירוע זה בלבד",
       "this_and_future": "זה והאירועים הבאים",
       "all_events": "כל האירועים",
+      "edit_task_title": "עריכת משימה חוזרת",
+      "delete_task_question": "למחוק משימה חוזרת?",
+      "task_description": "זוהי משימה חוזרת. אילו משימות ברצונך לשנות?",
+      "this_task": "משימה זו בלבד",
+      "this_and_future_tasks": "משימה זו והבאות אחריה",
+      "all_tasks": "כל המשימות",
       "cancel": "לְבַטֵל",
       "save": "שמור",
       "delete": "לִמְחוֹק",
@@ -5582,6 +5612,19 @@
     "week_all_days": "הצגת השבוע כולו",
     "week_days_short": "{count, plural, one {יום אחד} two {יומיים} other {# ימים}}",
     "print": "הדפסה…"
+  },
+  "saved_searches": {
+    "title": "חיפושים שמורים",
+    "save": "שמירת חיפוש",
+    "update": "עדכון חיפוש שמור",
+    "name": "שם החיפוש",
+    "rename": "שינוי שם החיפוש השמור",
+    "rename_item": "שנה שם…",
+    "delete": "מחיקת חיפוש שמור",
+    "confirm_delete": "למחוק את החיפוש השמור „{name}”?",
+    "actions": "פעולות עבור {name}",
+    "plugin_filter": "כדי לשמור את החיפוש הזה, יש להסיר את מסנן התוסף.",
+    "account_scope": "כדי לשמור חיפוש, יש לפתוח תיקייה בחשבון הדואר הפעיל."
   },
   "advanced_search": {
     "title": "חיפוש מתקדם",
@@ -6111,6 +6154,8 @@
     "hide_shared_account": "הסתרה מסרגל הצד",
     "move_shared_account_up": "הזזה למעלה",
     "move_shared_account_down": "הזזה למטה",
+    "add_to_favorites": "הוספה למועדפים",
+    "remove_from_favorites": "הסרה מהמועדפים",
     "mute_notifications": "השתקת התראות",
     "unmute_notifications": "ביטול השתקת התראות",
     "mute_account_notifications": "השתקת התראות לחשבון זה",
@@ -6232,6 +6277,11 @@
   "event_from_mail": {
     "menu": "יצירת אירוע…",
     "link_line": "דוא״ל: {link}"
+  },
+  "save_as_template": {
+    "read_failed": "לא ניתן היה לקרוא את ההודעה. נסו שוב.",
+    "images_dropped": "{count, plural, one {תמונה אחת לא נטענה והושמטה.} other {# תמונות לא נטענו והושמטו.}}",
+    "too_large_to_sync": "התבנית גדולה מ־8 KB שהשרת שומר לכל תבנית, ולכן היא תישאר רק בדפדפן הזה."
   },
   "free_busy_share": {
     "button": "שתף את הזמינות שלי עם {group}",
@@ -7467,6 +7517,12 @@
     "message_list": "רשימת הודעות",
     "reading_pane": "חלונית קריאה",
     "name_unread": "{name}, {count} שלא נקראו",
+    "name_count": "{name}, {count}",
+    "app_signed_out": "התנתקת מ-{name}",
+    "app_offline": "אין חיבור ל-{name}",
+    "app_unknown": "הספירה של {name} אינה ידועה",
+    "app_silent": "אין תשובה מ-{name}",
+    "app_sign_in": "התחברות בכרטיסייה חדשה",
     "expand_folder": "הרחב את {name}",
     "collapse_folder": "כווץ את {name}",
     "resize_sidebar": "שינוי גודל סרגל הצד",
@@ -7530,6 +7586,7 @@
     "close": "סגירה",
     "unread": "לא נקרא",
     "unread_count": "לא נקראו: {count}",
+    "dismiss": "התעלם",
     "level_error": "שגיאה",
     "level_warning": "אזהרה"
   },
@@ -8065,7 +8122,11 @@
       "use_label": "חתימה",
       "own": "חתימה משלה",
       "same_as": "כמו {address}",
-      "shared_note": "משתמשת בחתימה של {address}. ערכו אותה שם."
+      "shared_note": "משתמשת בחתימה של {address}. ערכו אותה שם.",
+      "edit": "עריכה",
+      "done": "סיום",
+      "filter": "סינון כתובות",
+      "empty": "ללא חתימה"
     },
     "search": {
       "addresses": "זהות זהויות כינוי שולח כתובת השולח כתובת מאת identity alias sender",
@@ -8721,5 +8782,242 @@
   "admin_access": {
     "label": "משתמשי העל של שרת זה יכולים לפתוח את לוח הניהול",
     "help": "משתמשי העל של שרת זה נכנסים ללוח הניהול בלי סיסמת המנהל, כמו משתמשי העל של שרת ה-JMAP הראשי. יש להפעיל זאת רק עבור שרת שמופעל על ידיך."
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "משתמשים",
+        "extensions": "הרחבות",
+        "system": "מערכת"
+      },
+      "labels": {
+        "dashboard": "סקירה כללית",
+        "settings": "שרת",
+        "auth": "אימות",
+        "branding": "מיתוג",
+        "policy": "תכונות והגדרות",
+        "organisation": "דומיינים וקבוצות",
+        "org-signatures": "חתימות",
+        "org-templates": "תבניות",
+        "org-security": "אבטחה",
+        "org-sharing": "שיתוף",
+        "org-labels": "סיווג",
+        "org-proofreading": "הגהה",
+        "org-team-mailboxes": "תיבות דואר של צוות",
+        "org-calendars": "לוחות שנה",
+        "org-notices": "הודעות",
+        "org-devices": "מכשירים",
+        "plugins": "תוספים",
+        "themes": "ערכות נושא",
+        "marketplace": "חנות",
+        "version": "עדכונים",
+        "telemetry": "סטטיסטיקת שימוש",
+        "monitoring": "ניטור",
+        "logs": "יומן ביקורת"
+      },
+      "descriptions": {
+        "dashboard": "מה ה־Bulwark הזה מריץ ומה דורש תשומת לב",
+        "settings": "איך ה־Bulwark הזה מתחבר ומה דף הכניסה מציע",
+        "auth": "OAuth, כניסה יחידה, גישת מנהל ואבטחת הפעלות",
+        "branding": "לוגואים, צבעים ופרטי החברה, לפי דומיין אם צריך",
+        "policy": "אילו תכונות המשתמשים מקבלים, אילו הגדרות מותר להם לשנות ועם מה הם מתחילים, לכולם או לדומיין או לקבוצה אחת",
+        "organisation": "הגדרות משלהם לדומיינים או לקבוצות מסוימים, מה חל על משתמש מסוים, והמדיניות כולה בקובץ אחד",
+        "org-signatures": "החתימה וההצהרה המשפטית שכל הודעה נושאת",
+        "org-templates": "תבניות שכל משתמש יכול לבחור, ומה מותר למשתמשים לשמור משלהם",
+        "org-security": "אזהרות על דואר מחוץ לארגון ואליו, דיווחי פישינג, זמני ניתוק וחיבורים חיצוניים",
+        "org-sharing": "תגים בתיבות דואר משותפות, נציגים ושחזור פריטים שנמחקו",
+        "org-labels": "סיווגים כמו פנימי או סודי שמשתמשים בוחרים בזמן הכתיבה ושמגיעים עם ההודעה",
+        "org-proofreading": "בדיקת איות ודקדוק בזמן הכתיבה: חובה, כבויה או לבחירת המשתמש",
+        "org-team-mailboxes": "הערות והקצאה בתיבות דואר שקבוצה משתפת",
+        "org-calendars": "לוחות שנה של החברה שכל משתמש רואה, שיתוף פנוי/תפוס והיעדרות בלוח השנה",
+        "org-notices": "הודעה בכל האפליקציות, וכמה זמן האשפה והספאם שומרים דואר",
+        "org-devices": "מה מותר למשתמשים לשמור, להדפיס או להשאיר במכשירים שלהם",
+        "plugins": "תוספים שמותקנים לכל המשתמשים, ומה מותר למשתמשים להתקין בעצמם",
+        "themes": "ערכות נושא שמותקנות לכל המשתמשים, ברירות מחדל ומה מותר למשתמשים לבחור",
+        "marketplace": "תוספים וערכות נושא מספריית ההרחבות",
+        "version": "הגרסה הפועלת ובדיקת העדכונים השעתית",
+        "telemetry": "אות החיים היומי האנונימי, כבוי עד שתפעיל אותו",
+        "monitoring": "דוחות שגיאות, מדדים, בדיקות תקינות ומעקב עבור הכלים שלך",
+        "logs": "מי שינה מה בלוח הזה, ומתי"
+      },
+      "sections": {
+        "settings": {
+          "general": "כללי",
+          "login": "דף הכניסה",
+          "servers": "שרתי JMAP",
+          "wopi": "עריכת מסמכים",
+          "bimi": "לוגואים של מותגים",
+          "sender-check": "בדיקת שולח",
+          "logging": "רישום",
+          "sync": "סנכרון הגדרות"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "כניסה יחידה",
+          "admin-access": "גישת מנהל",
+          "session": "הפעלה ואבטחה"
+        },
+        "branding": {
+          "scope": "היקף",
+          "images": "תמונות ולוגואים",
+          "fonts": "גופנים",
+          "pwa": "Progressive Web App",
+          "company": "פרטי החברה"
+        },
+        "policy": {
+          "features": "תכונות",
+          "push-relays": "ממסרי Push",
+          "recipient-directory": "ספריית נמענים",
+          "sidebar-apps": "אפליקציות ברירת מחדל בסרגל הצד",
+          "restrictions": "הגדרות נעולות"
+        },
+        "organisation": {
+          "scopes": "דומיינים וקבוצות",
+          "effective": "מדיניות בפועל",
+          "policy-file": "קובץ מדיניות"
+        },
+        "org-signatures": {
+          "signature": "חתימה",
+          "details": "פרטי משתמש",
+          "disclaimer": "הצהרה משפטית"
+        },
+        "org-templates": {
+          "library": "ספריית הארגון",
+          "user-templates": "תבניות אישיות ותבניות צוות",
+          "vacation-templates": "תשובות היעדרות"
+        },
+        "org-security": {
+          "external": "דואר חיצוני",
+          "phishing": "דיווחי פישינג",
+          "sessions": "הפעלות",
+          "third-party": "תעבורה לצד שלישי"
+        },
+        "org-sharing": {
+          "shared-tags": "תגים משותפים",
+          "delegates": "נציגים",
+          "recovery": "שחזור פריטים שנמחקו"
+        },
+        "org-labels": {
+          "labels": "סיווגים"
+        },
+        "org-proofreading": {
+          "proofreading": "הגהה"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "תיבות דואר של צוות"
+        },
+        "org-calendars": {
+          "company-calendars": "לוחות שנה של החברה",
+          "free-busy": "שיתוף פנוי/תפוס",
+          "out-of-office": "היעדרות"
+        },
+        "org-notices": {
+          "announcement": "הודעה",
+          "retention": "אשפה וספאם"
+        },
+        "org-devices": {
+          "devices": "הורדות, הדפסה והתראות",
+          "offline": "מצב לא מקוון",
+          "registered": "מכשירים רשומים"
+        },
+        "plugins": {
+          "policy": "תוספים למשתמשים",
+          "approvals": "בקשות אישור",
+          "installed": "תוספים מותקנים"
+        },
+        "themes": {
+          "installed": "ערכות נושא מותקנות",
+          "policy": "מדיניות ערכות נושא",
+          "offered": "מוצעות למשתמשים"
+        },
+        "version": {
+          "status": "מצב",
+          "schedule": "תזמון",
+          "source": "מקור"
+        },
+        "telemetry": {
+          "status": "מצב",
+          "accounts": "פעילות חשבונות",
+          "endpoint": "נקודת קצה",
+          "payload": "תצוגה מקדימה של הנתונים"
+        },
+        "monitoring": {
+          "errors": "דיווח שגיאות",
+          "errors-today": "שגיאות היום",
+          "metrics": "מדדים",
+          "health": "בדיקות תקינות",
+          "tracing": "מעקב"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "שינוי סיסמה",
+      "sign_out": "יציאה מהניהול",
+      "no_results": "אין תוצאות",
+      "read_only_title": "התצורה לקריאה בלבד",
+      "read_only_body": "ADMIN_CONFIG_READONLY מוגדר, כך שאפשר לראות כאן את ההגדרות אבל לא לשמור שינויים. שנה אותן בקובצי התצורה המחוברים או בסביבה.",
+      "pending_approvals": "{count, plural, one {# תוסף ממתין לאישור} two {# תוספים ממתינים לאישור} other {# תוספים ממתינים לאישור}}",
+      "loading_panel": "טוען את לוח הניהול…",
+      "auth_failed": "אימות המנהל נכשל"
+    },
+    "common": {
+      "revert": "חזרה לברירת המחדל",
+      "source_env": "מוגדר בסביבה",
+      "source_admin": "מוגדר בלוח הזה",
+      "on": "פועל",
+      "off": "כבוי",
+      "unsaved_changes": "שינויים שלא נשמרו",
+      "discard": "ביטול השינויים",
+      "save_changes": "שמירת השינויים"
+    },
+    "dashboard": {
+      "warning_session_secret": "SESSION_SECRET לא מוגדר או משתמש בערך ברירת מחדל. ההפעלות אינן מאובטחות.",
+      "warning_admin_password": "ADMIN_PASSWORD עדיין מוגדר במשתני הסביבה. הסר אותו, הגיבוב כבר שמור באופן מאובטח.",
+      "accounts": "חשבונות",
+      "active_this_week": "{count} פעילים השבוע",
+      "plugins": "תוספים",
+      "awaiting_approval": "{count} ממתינים לאישור",
+      "themes": "ערכות נושא",
+      "version": "גרסה",
+      "up_to_date": "מעודכן",
+      "update_available": "v{version} זמינה",
+      "server": "שרת",
+      "application": "אפליקציה",
+      "storage": "אחסון",
+      "storage_local": "קבצים מקומיים בשרת הזה",
+      "storage_unreachable": "אחסון משותף, לא זמין",
+      "storage_shared": "{count, plural, one {אחסון משותף, # מופע דיווח בדקה האחרונה} two {אחסון משותף, # מופעים דיווחו בדקה האחרונה} other {אחסון משותף, # מופעים דיווחו בדקה האחרונה}}",
+      "jmap_server": "שרת JMAP",
+      "last_login": "כניסת מנהל אחרונה",
+      "never": "אף פעם",
+      "settings_sync": "סנכרון הגדרות",
+      "settings_sync_description": "סנכרון הגדרות המשתמשים בין מכשירים",
+      "oauth": "OAuth",
+      "oauth_description": "ספק אימות OAuth",
+      "stalwart": "שילוב Stalwart",
+      "stalwart_description": "תכונות שרת הדואר Stalwart",
+      "recent_activity": "פעילות אחרונה",
+      "no_activity": "עדיין לא נרשמה פעילות",
+      "all_entries": "כל הרשומות"
+    },
+    "org": {
+      "applies_to": "חל על",
+      "everyone": "כולם",
+      "manage_scopes": "ניהול דומיינים וקבוצות",
+      "scope_note": "השינויים כאן חלים על {scope} בלבד. הגדרות שההיקף הזה לא משנה מגיעות מ״כולם״.",
+      "matches_nobody": "עדיין לא תואם לאף אחד",
+      "everyone_value": "כולם:",
+      "inherited_value": "מ״כולם״:",
+      "use_everyone": "שימוש בערך של ״כולם״",
+      "lock": "נעל",
+      "hide": "הסתר",
+      "restriction_hidden": "מוסתר",
+      "restriction_locked": "נעול",
+      "restriction_limited": "מוגבל ל־{values}",
+      "restriction_free": "המשתמשים בוחרים",
+      "loading": "טוען",
+      "save": "שמירה",
+      "save_note": "המשתמשים יקבלו את השינוי תוך 15 דקות"
+    }
   }
 }

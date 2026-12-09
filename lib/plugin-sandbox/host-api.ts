@@ -21,7 +21,7 @@ import { checkDayLabels, setDayLabels } from './day-labels';
 import { registerPrintTheme, unregisterPrintTheme } from './print-themes';
 import { refreshRowBadges } from './row-badges';
 import { checkListFilters, setPluginListFilters } from './list-filters';
-import { checkPages, setPluginPages } from './pages';
+import { checkPages, setPluginPageBadge, setPluginPages } from './pages';
 import { dismissPluginToast, showPluginProgressToast, showPluginToast } from './host-api-toasts';
 import { useAuthStore } from '@/stores/auth-store';
 import { useAccountStore } from '@/stores/account-store';
@@ -53,7 +53,7 @@ import { isValidKeywordDefinitionId, MAX_KEYWORD_LABEL_LENGTH } from '../keyword
 import { emailKeyFor } from '../thread-utils';
 import { DEFAULT_SEARCH_FILTERS, isFilterEmpty, normalizePluginFilter, type PluginListedEmail } from '../jmap/search-utils';
 import { awaitDialog, awaitPrompt, awaitCustomDialog, type PromptField } from './host-dialog';
-import { triggerAnchor } from './dialog-anchor';
+import { frameAnchor, rectAnchor, triggerAnchor, type AnchorRect } from './dialog-anchor';
 import { fileStorage } from '../plugin-storage';
 import { generateUUID } from '../utils';
 import { AddressBook, ContactCard, Email, Identity } from '../jmap/types';
@@ -88,7 +88,8 @@ import { requestOpenEmail } from './open-email';
 import { doComposerAttach, doComposerGetBody, doComposerGetSelection, doComposerGetSnapshot, doComposerReadAttachment, doComposerReplaceBody, doComposerReplaceSelection, doComposerSetSubject } from './host-api-composer';
 import { wkdAllowed } from '../outgoing-hosts';
 import { noThirdPartyTraffic } from '../third-party-mode';
-import { openExternalLink } from '../plugin-hook-result';
+import { linkCheckActive, normaliseLinkHref, resolveExternalLink } from '../plugin-hook-result';
+import { openCheckedLink } from '../sidebar-app-links';
 import { ASSISTANT_PERMS, NOT_MINE, dispatchAssistant } from './assistant';
 import { KEYSTORE_METHODS, KEYSTORE_PERMS, doKeystoreCall } from './host-api-keystore';
 
@@ -293,6 +294,8 @@ export const PERM_PER_METHOD: Readonly<Record<string, Permission | null>> = {
   'ui.registerPrintTheme': null,
   'ui.unregisterPrintTheme': null,
   'ui.setPages': 'ui:app-page',
+  // The count on one of the plugin's own pages.
+  'ui.setPageBadge': 'ui:app-page',
   // Move the tab to one of the plugin's own pages (never anywhere else).
   'ui.openPage': 'ui:app-page',
   // A view of the calendar; the view's own permission is checked per call
@@ -2156,12 +2159,34 @@ async function adminDelete(pluginId: string, key: string): Promise<void> {
 
 // ─── Dispatcher ──────────────────────────────────────────────
 
+/**
+ * Where ui.openDialog's popover stands, as the host decides it: `trigger`
+ * beside the last activation, `frame` beside the calling frame (its end
+ * side), a rect below that spot of the calling frame (clamped to it);
+ * none (centred) for anything else or when there is no such place.
+ */
+function dialogAnchor(asked: unknown, frame: Element | undefined): { anchor?: AnchorRect; anchorSide?: 'end' } {
+  if (asked === 'trigger') {
+    const anchor = triggerAnchor();
+    return anchor ? { anchor } : {};
+  }
+  if (asked === 'frame') {
+    const anchor = frameAnchor(frame);
+    return anchor ? { anchor, anchorSide: 'end' } : {};
+  }
+  if (asked && typeof asked === 'object') {
+    const anchor = rectAnchor(asked, frame);
+    return anchor ? { anchor } : {};
+  }
+  return {};
+}
+
 /** Resolves an api-request method against the per-plugin permissions. */
 export async function dispatchApiCall(
   plugin: InstalledPlugin,
   method: string,
   args: unknown[],
-  opts?: { privileged?: boolean; sink?: StreamSink; eventSink?: EventStreamSink; toastSignal?: AbortSignal; frame?: 'background' | 'slot' },
+  opts?: { privileged?: boolean; sink?: StreamSink; eventSink?: EventStreamSink; toastSignal?: AbortSignal; frame?: 'background' | 'slot'; frameElement?: Element },
 ): Promise<unknown> {
   // Tier gate: privileged-only methods are refused for untrusted (null-origin)
   // instances even if the permission is somehow present. Defence-in-depth on
@@ -2214,6 +2239,7 @@ export async function dispatchApiCall(
     case 'ui.registerPrintTheme': return registerPrintTheme(plugin.id, plugin.name, args[0]);
     case 'ui.unregisterPrintTheme': unregisterPrintTheme(plugin.id, args[0]); return undefined;
     case 'ui.setPages': setPluginPages(plugin.id, plugin.name, checkPages(args[0])); return undefined;
+    case 'ui.setPageBadge': setPluginPageBadge(plugin.id, args[0], args[1]); return undefined;
     case 'ui.openPage': return requestPageNavigation(plugin.id, args[0], args[1]);
     case 'ui.openCalendar': return requestCalendarView(plugin, args[0]);
     case 'ui.openTask': return requestOpenTask(plugin, args[0]);
@@ -2388,22 +2414,25 @@ export async function dispatchApiCall(
       // real app-root overlay, instead of a fixed confirm/prompt form - see
       // the 'plugin-dialog' SlotName / host-dialog.ts comments for why this
       // exists (a small toolbar/row slot can't show a large custom UI).
-      const opts = (args[0] ?? {}) as { title?: unknown; slot?: string; extraProps?: Record<string, unknown>; width?: number; fill?: boolean; anchor?: unknown };
-      if (!opts.slot || typeof opts.slot !== 'string') {
+      const dialogOpts = (args[0] ?? {}) as { title?: unknown; slot?: string; extraProps?: Record<string, unknown>; width?: number; fill?: boolean; anchor?: unknown };
+      if (!dialogOpts.slot || typeof dialogOpts.slot !== 'string') {
         throw new Error('ui.openDialog requires a "slot" name');
       }
       return awaitCustomDialog({
         pluginId: plugin.id,
-        title: typeof opts.title === 'string' ? opts.title : (plugin.name ?? ''),
+        title: typeof dialogOpts.title === 'string' ? dialogOpts.title : (plugin.name ?? ''),
         message: '',
-        slot: opts.slot,
-        extraProps: (opts.extraProps && typeof opts.extraProps === 'object') ? opts.extraProps : {},
-        width: typeof opts.width === 'number' ? opts.width : undefined,
-        ...(opts.fill === true ? { fill: true } : {}),
-        // Next to what the user just clicked, when the plugin asks and there
-        // was such a click; the place is the host's, never the plugin's. With
-        // fill the popover takes the filled dialog's height.
-        anchor: opts.anchor === 'trigger' ? triggerAnchor() ?? undefined : undefined,
+        slot: dialogOpts.slot,
+        extraProps: (dialogOpts.extraProps && typeof dialogOpts.extraProps === 'object') ? dialogOpts.extraProps : {},
+        width: typeof dialogOpts.width === 'number' ? dialogOpts.width : undefined,
+        ...(dialogOpts.fill === true ? { fill: true } : {}),
+        // `trigger`: next to what the user just clicked, when there was such
+        // a click. `frame`: beside the frame that asked (a rail button), no
+        // click needed. A rect: below that spot of the frame, clamped to it.
+        // The host measures the place; a background frame has none, so the
+        // dialog stays centred. With fill the popover takes the filled
+        // dialog's height.
+        ...dialogAnchor(dialogOpts.anchor, opts?.frame === 'slot' ? opts.frameElement : undefined),
       });
     }
     case 'ui.showNotice': return showNotice(plugin, args[0], opts?.toastSignal);
@@ -2424,6 +2453,12 @@ export async function dispatchApiCall(
       return undefined;
     }
     case 'ui.openExternalUrl': {
+      // Only a call made while the user is acting (a click or key in the app
+      // or a plugin's frame, `navigator.userActivation`) may open an admin
+      // app's pane: the method needs no permission, and the pane replaces the
+      // mail view and sends the app's signed-in frame to the address. Read
+      // now, before the link check's dialog can let it lapse.
+      const activated = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive === true;
       const url = String(args[0] ?? '');
       // Only http(s) - the sandbox should not be able to navigate the host
       // anywhere internal, nor open javascript:/data:/file: schemes.
@@ -2438,9 +2473,15 @@ export async function dispatchApiCall(
       // Other plugins' link checks (onBeforeExternalLink) see it like a
       // click in a message; the plugin's own handler isn't asked again, so a
       // link check opens the link after its dialog.
-      // Always opens in a new tab; plugins must not be able to navigate the
+      const href = parsed.toString();
+      const target = linkCheckActive(plugin.id)
+        ? await resolveExternalLink({ href, target: '_blank' }, { skipPluginId: plugin.id })
+        : normaliseLinkHref(href);
+      // A link to an admin inline app (a chat's direct message) opens that
+      // app in its pane at that address, as the same link in a mail does.
+      // Else always a new tab; plugins must not be able to navigate the
       // host window (_self/_top/_parent) to an attacker-controlled origin.
-      await openExternalLink({ href: parsed.toString(), target: '_blank' }, { skipPluginId: plugin.id });
+      if (target) openCheckedLink(target, activated);
       return undefined;
     }
     case 'ui.print': return doUiPrint(plugin, args[0]);

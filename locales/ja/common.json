@@ -79,6 +79,19 @@
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
+    "web_app": {
+      "entry_title": "ブラウザに表示されたコードを入力",
+      "code_label": "コード",
+      "continue": "続ける",
+      "cancel": "キャンセル",
+      "start_again": "最初からやり直す",
+      "wrong_code": "コードが違います。残り{count, plural, other {#回}}です。",
+      "not_ready": "先にブラウザでサインインを完了してください。",
+      "failed": "サインインできませんでした。もう一度お試しください。",
+      "expired": "このサインインは期限切れです。",
+      "display_title": "このコードを{app}に入力してください",
+      "display_warning": "このデバイスの{app}にだけ入力してください。このコードは誰にも教えないでください。"
+    },
     "oauth_completing": "サインイン処理中...",
     "oauth_error": {
       "title": "認証に失敗しました",
@@ -216,12 +229,15 @@
     "show_fewer_tags": "表示を減らす",
     "folders": "フォルダ",
     "your_folders": "マイフォルダ",
+    "favorites": "お気に入り",
     "create_folder": "フォルダを作成",
     "show_more": "もっと見る",
     "show_fewer": "折りたたむ",
     "mail": "メール",
     "nav_label": "ナビゲーション",
     "add_app": "アプリ",
+    "more_apps": "その他",
+    "more_apps_marked": "その他、新着あり",
     "shared": "共有",
     "shared_account_hidden": "サイドバーから非表示にしました。設定 › レイアウトで再表示できます。",
     "notifications_muted": "通知ミュート中",
@@ -554,6 +570,7 @@
     "read": "既読",
     "move": "移動",
     "print": "印刷",
+    "print_all": "すべて印刷",
     "view_source": "ソースを表示",
     "fullscreen": "全画面表示",
     "exit_fullscreen": "全画面表示を終了",
@@ -1288,6 +1305,7 @@
       "link_address": "リンク先のアドレス",
       "link_text": "テキスト",
       "link_invalid": "アドレスに空白は使えません",
+      "link_unsupported": "このアドレスはリンクにできません。ファイルやネットワークフォルダーは、パスをテキストで書いてください。",
       "table": "表",
       "format_painter": "書式のコピー/貼り付け",
       "clear_formatting": "書式をクリア",
@@ -1550,8 +1568,7 @@
     "edit_as_html": "HTML で編集",
     "edit_formatted": "書式エディターに戻る",
     "html_source_label": "HTML の署名",
-    "signature_size": "{max} バイト中 {bytes} バイト使用",
-    "signature_too_long": "サーバーには長すぎます（{max} バイト中 {bytes} バイト）。短くしてください。"
+    "signature_refused": "サーバーはこの長さの署名を受け付けませんでした（{bytes} バイト）。短くしてください。"
   },
   "retention_notice": {
     "line": "ここにあるメッセージは、移動されてから{count, plural, other {#日}}後に削除されます。"
@@ -2278,6 +2295,10 @@
       "always_light_mode": {
         "label": "メールを常にライトモードで表示",
         "description": "アプリがダークモードでも、メールと作成中のテキストを明るい背景で表示します"
+      },
+      "always_collapse_quotes": {
+        "label": "引用テキストを常に折りたたむ",
+        "description": "引用テキストの後に返信や署名が続く場合でも、••• の後ろに隠します。オフの場合は、メッセージの末尾にある引用だけを折りたたみます。"
       },
       "external_content": {
         "label": "外部コンテンツ",
@@ -3541,8 +3562,9 @@
       },
       "reading_width": {
         "label": "閲覧幅",
-        "description": "メッセージの行を約80文字に収め、視線の移動を少なくします。",
+        "description": "ワイド画面でメッセージが横に広がりすぎないようにし、視線の移動を少なくします。",
         "full": "全幅",
+        "centered": "中央寄せ",
         "comfortable": "約80文字"
       },
       "reading_mask": {
@@ -4208,6 +4230,8 @@
     "hide_shared_account": "サイドバーから非表示",
     "move_shared_account_up": "上へ移動",
     "move_shared_account_down": "下へ移動",
+    "add_to_favorites": "お気に入りに追加",
+    "remove_from_favorites": "お気に入りから削除",
     "mute_notifications": "通知をミュート",
     "unmute_notifications": "通知のミュートを解除",
     "mute_account_notifications": "このアカウントの通知をミュート",
@@ -4435,6 +4459,8 @@
       "description": "組織の署名にはこれらの情報が表示されます。一度入力すれば、送信に使うすべてのアドレスで使われます。",
       "preview": "あなたの署名",
       "fields": {
+        "name_prefix": "名前の前の称号",
+        "name_suffix": "名前の後の称号",
         "title": "役職",
         "department": "部署",
         "phone": "電話",
@@ -5223,6 +5249,12 @@
       "this_event": "このイベントのみ",
       "this_and_future": "これ以降のすべてのイベント",
       "all_events": "すべてのイベント",
+      "edit_task_title": "定期タスクを編集",
+      "delete_task_question": "定期タスクを削除しますか？",
+      "task_description": "これは定期タスクです。どのタスクを変更しますか？",
+      "this_task": "このタスクのみ",
+      "this_and_future_tasks": "これ以降のタスク",
+      "all_tasks": "すべてのタスク",
       "cancel": "キャンセル",
       "save": "保存",
       "delete": "削除",
@@ -5720,6 +5752,19 @@
     "week_all_days": "1週間すべてを表示",
     "week_days_short": "{count, plural, other {#日}}",
     "print": "印刷…"
+  },
+  "saved_searches": {
+    "title": "保存済みの検索",
+    "save": "検索を保存",
+    "update": "保存済みの検索を更新",
+    "name": "検索名",
+    "rename": "保存済みの検索の名前を変更",
+    "rename_item": "名前を変更…",
+    "delete": "保存済みの検索を削除",
+    "confirm_delete": "保存済みの検索「{name}」を削除しますか？",
+    "actions": "「{name}」の操作",
+    "plugin_filter": "この検索を保存するには、プラグインのフィルターを解除してください。",
+    "account_scope": "検索を保存するには、使用中のメールアカウントのフォルダーを開いてください。"
   },
   "advanced_search": {
     "title": "詳細検索",
@@ -6420,6 +6465,11 @@
   "event_from_mail": {
     "menu": "予定を作成…",
     "link_line": "メール: {link}"
+  },
+  "save_as_template": {
+    "read_failed": "メッセージを読み込めませんでした。もう一度お試しください。",
+    "images_dropped": "{count, plural, other {# 件の画像を読み込めなかったため、含めませんでした。}}",
+    "too_large_to_sync": "このテンプレートはサーバーがテンプレートごとに保存できる 8 KB を超えているため、このブラウザーにのみ保存されます。"
   },
   "free_busy_share": {
     "button": "自分の空き時間を {group} と共有",
@@ -7466,6 +7516,12 @@
     "message_list": "メッセージ一覧",
     "reading_pane": "閲覧ウィンドウ",
     "name_unread": "{name}、未読 {count} 件",
+    "name_count": "{name}、{count}",
+    "app_signed_out": "{name} からサインアウトしました",
+    "app_offline": "{name} に接続できません",
+    "app_unknown": "{name} の件数は不明です",
+    "app_silent": "{name} から応答がありません",
+    "app_sign_in": "新しいタブでサインイン",
     "expand_folder": "{name}を展開",
     "collapse_folder": "{name}を折りたたむ",
     "resize_sidebar": "サイドバーのサイズを変更",
@@ -7529,6 +7585,7 @@
     "close": "閉じる",
     "unread": "未読",
     "unread_count": "未読 {count} 件",
+    "dismiss": "非表示",
     "level_error": "エラー",
     "level_warning": "警告"
   },
@@ -8064,7 +8121,11 @@
       "use_label": "署名",
       "own": "このアドレス専用の署名",
       "same_as": "{address} と同じ",
-      "shared_note": "{address} の署名を使っています。編集はそちらで行います。"
+      "shared_note": "{address} の署名を使っています。編集はそちらで行います。",
+      "edit": "編集",
+      "done": "完了",
+      "filter": "アドレスを絞り込む",
+      "empty": "署名なし"
     },
     "search": {
       "addresses": "ID アイデンティティ エイリアス 差出人 差出人アドレス 送信元アドレス identity alias sender",
@@ -8720,5 +8781,242 @@
   "admin_access": {
     "label": "このサーバーのスーパーユーザーが管理ダッシュボードを開けるようにする",
     "help": "このサーバーのスーパーユーザーは、メインの JMAP サーバーと同じく、管理者パスワードなしで管理ダッシュボードにサインインできます。自分で運用しているサーバーにだけオンにしてください。"
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "ユーザー",
+        "extensions": "アドオン",
+        "system": "システム"
+      },
+      "labels": {
+        "dashboard": "概要",
+        "settings": "サーバー",
+        "auth": "認証",
+        "branding": "ブランディング",
+        "policy": "機能と設定",
+        "organisation": "ドメインとグループ",
+        "org-signatures": "署名",
+        "org-templates": "テンプレート",
+        "org-security": "セキュリティ",
+        "org-sharing": "共有",
+        "org-labels": "機密区分",
+        "org-proofreading": "校正",
+        "org-team-mailboxes": "チームメールボックス",
+        "org-calendars": "カレンダー",
+        "org-notices": "お知らせ",
+        "org-devices": "デバイス",
+        "plugins": "プラグイン",
+        "themes": "テーマ",
+        "marketplace": "マーケットプレイス",
+        "version": "アップデート",
+        "telemetry": "利用統計",
+        "monitoring": "監視",
+        "logs": "監査ログ"
+      },
+      "descriptions": {
+        "dashboard": "この Bulwark で動作しているものと、対応が必要なもの",
+        "settings": "この Bulwark の接続方法と、ログインページで提供する内容",
+        "auth": "OAuth、シングルサインオン、管理者アクセス、セッションのセキュリティ",
+        "branding": "ロゴ、色、会社情報。必要に応じてドメインごとに設定できます",
+        "policy": "ユーザーが使える機能、変更できる設定、初期値を、全ユーザーまたはドメインやグループごとに決めます",
+        "organisation": "一部のドメインやグループに独自の設定を割り当て、ユーザーに適用される内容を確認し、ポリシーを1つのファイルで管理します",
+        "org-signatures": "すべてのメッセージに付く署名と免責事項",
+        "org-templates": "全ユーザーが選べるテンプレートと、ユーザーが独自に保持できるもの",
+        "org-security": "組織外とやり取りするメールの警告、フィッシング報告、サインアウトまでの時間、外部への接続",
+        "org-sharing": "共有メールボックスのタグ、代理人、削除済みアイテムの復元",
+        "org-labels": "「社内」や「機密」など、ユーザーが作成時に選び、メッセージと一緒に届く機密区分",
+        "org-proofreading": "作成中のスペルと文法のチェック：必須、オフ、またはユーザーが選択",
+        "org-team-mailboxes": "グループで共有するメールボックスのメモと割り当て",
+        "org-calendars": "全ユーザーに表示される会社カレンダー、空き時間の共有、カレンダーでの不在表示",
+        "org-notices": "全アプリに表示するお知らせと、ゴミ箱と迷惑メールでメールを保持する期間",
+        "org-devices": "ユーザーがデバイスに保存、印刷、保持できるもの",
+        "plugins": "全ユーザー向けにインストールされたプラグインと、ユーザーが自分でインストールできるもの",
+        "themes": "全ユーザー向けにインストールされたテーマ、既定値、ユーザーが選べるもの",
+        "marketplace": "アドオンディレクトリのプラグインとテーマ",
+        "version": "実行中のバージョンと1時間ごとのアップデート確認",
+        "telemetry": "匿名の毎日のハートビート。オンにするまではオフです",
+        "monitoring": "独自のツール向けのエラーレポート、メトリクス、ヘルスチェック、トレーシング",
+        "logs": "このパネルで誰がいつ何を変更したか"
+      },
+      "sections": {
+        "settings": {
+          "general": "一般",
+          "login": "ログインページ",
+          "servers": "JMAP サーバー",
+          "wopi": "ドキュメント編集",
+          "bimi": "ブランドロゴ",
+          "sender-check": "送信者チェック",
+          "logging": "ログ出力",
+          "sync": "設定の同期"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "シングルサインオン",
+          "admin-access": "管理者アクセス",
+          "session": "セッションとセキュリティ"
+        },
+        "branding": {
+          "scope": "適用範囲",
+          "images": "画像とロゴ",
+          "fonts": "フォント",
+          "pwa": "Progressive Web App",
+          "company": "会社情報"
+        },
+        "policy": {
+          "features": "機能",
+          "push-relays": "プッシュリレー",
+          "recipient-directory": "宛先ディレクトリ",
+          "sidebar-apps": "既定のサイドバーアプリ",
+          "restrictions": "ロックされた設定"
+        },
+        "organisation": {
+          "scopes": "ドメインとグループ",
+          "effective": "適用中のポリシー",
+          "policy-file": "ポリシーファイル"
+        },
+        "org-signatures": {
+          "signature": "署名",
+          "details": "ユーザー情報",
+          "disclaimer": "免責事項"
+        },
+        "org-templates": {
+          "library": "組織のライブラリ",
+          "user-templates": "個人用とチーム用のテンプレート",
+          "vacation-templates": "不在時の返信"
+        },
+        "org-security": {
+          "external": "外部メール",
+          "phishing": "フィッシング報告",
+          "sessions": "セッション",
+          "third-party": "サードパーティ通信"
+        },
+        "org-sharing": {
+          "shared-tags": "共有タグ",
+          "delegates": "代理人",
+          "recovery": "削除済みアイテムの復元"
+        },
+        "org-labels": {
+          "labels": "機密区分"
+        },
+        "org-proofreading": {
+          "proofreading": "校正"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "チームメールボックス"
+        },
+        "org-calendars": {
+          "company-calendars": "会社カレンダー",
+          "free-busy": "空き時間の共有",
+          "out-of-office": "不在"
+        },
+        "org-notices": {
+          "announcement": "お知らせ",
+          "retention": "ゴミ箱と迷惑メール"
+        },
+        "org-devices": {
+          "devices": "ダウンロード、印刷、通知",
+          "offline": "オフラインモード",
+          "registered": "登録済みのデバイス"
+        },
+        "plugins": {
+          "policy": "ユーザー向けプラグイン",
+          "approvals": "承認リクエスト",
+          "installed": "インストール済みプラグイン"
+        },
+        "themes": {
+          "installed": "インストール済みテーマ",
+          "policy": "テーマのポリシー",
+          "offered": "ユーザーに提供"
+        },
+        "version": {
+          "status": "状態",
+          "schedule": "スケジュール",
+          "source": "取得元"
+        },
+        "telemetry": {
+          "status": "状態",
+          "accounts": "アカウントのアクティビティ",
+          "endpoint": "エンドポイント",
+          "payload": "送信内容のプレビュー"
+        },
+        "monitoring": {
+          "errors": "エラーレポート",
+          "errors-today": "今日のエラー",
+          "metrics": "メトリクス",
+          "health": "ヘルスチェック",
+          "tracing": "トレーシング"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "パスワードを変更",
+      "sign_out": "管理からサインアウト",
+      "no_results": "一致する項目はありません",
+      "read_only_title": "設定は読み取り専用です",
+      "read_only_body": "ADMIN_CONFIG_READONLY が設定されているため、ここでは設定を確認できますが、変更は保存できません。マウントされた設定ファイルまたは環境変数で変更してください。",
+      "pending_approvals": "{count, plural, other {#件のプラグインが承認待ちです}}",
+      "loading_panel": "管理パネルを読み込み中…",
+      "auth_failed": "管理者認証に失敗しました"
+    },
+    "common": {
+      "revert": "既定値に戻す",
+      "source_env": "環境変数で設定",
+      "source_admin": "このパネルで設定",
+      "on": "オン",
+      "off": "オフ",
+      "unsaved_changes": "未保存の変更",
+      "discard": "破棄",
+      "save_changes": "変更を保存"
+    },
+    "dashboard": {
+      "warning_session_secret": "SESSION_SECRET が設定されていないか、既定値のままです。セッションは安全ではありません。",
+      "warning_admin_password": "ADMIN_PASSWORD がまだ環境変数に設定されています。ハッシュは安全に保存されているので、削除してください。",
+      "accounts": "アカウント",
+      "active_this_week": "今週アクティブ：{count}",
+      "plugins": "プラグイン",
+      "awaiting_approval": "承認待ち：{count}",
+      "themes": "テーマ",
+      "version": "バージョン",
+      "up_to_date": "最新です",
+      "update_available": "v{version} が利用可能",
+      "server": "サーバー",
+      "application": "アプリケーション",
+      "storage": "ストレージ",
+      "storage_local": "このサーバー上のローカルファイル",
+      "storage_unreachable": "共有ストア、接続できません",
+      "storage_shared": "{count, plural, other {共有ストア、直近1分間に#件のインスタンスが応答しました}}",
+      "jmap_server": "JMAP サーバー",
+      "last_login": "最終管理者ログイン",
+      "never": "なし",
+      "settings_sync": "設定の同期",
+      "settings_sync_description": "ユーザー設定をデバイス間で同期します",
+      "oauth": "OAuth",
+      "oauth_description": "OAuth 認証プロバイダー",
+      "stalwart": "Stalwart 連携",
+      "stalwart_description": "Stalwart メールサーバーの機能",
+      "recent_activity": "最近のアクティビティ",
+      "no_activity": "まだアクティビティは記録されていません",
+      "all_entries": "すべてのエントリ"
+    },
+    "org": {
+      "applies_to": "適用対象",
+      "everyone": "全員",
+      "manage_scopes": "ドメインとグループを管理",
+      "scope_note": "ここでの変更は {scope} にのみ適用されます。この範囲で変更しない設定は「全員」から引き継がれます。",
+      "matches_nobody": "まだ誰も該当しません",
+      "everyone_value": "全員：",
+      "inherited_value": "「全員」から：",
+      "use_everyone": "「全員」の値を使用",
+      "lock": "ロック",
+      "hide": "表示しない",
+      "restriction_hidden": "非表示",
+      "restriction_locked": "ロック中",
+      "restriction_limited": "{values} に限定",
+      "restriction_free": "ユーザーが選択",
+      "loading": "読み込み中",
+      "save": "保存",
+      "save_note": "ユーザーには15分以内に反映されます"
+    }
   }
 }

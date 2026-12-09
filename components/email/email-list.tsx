@@ -19,7 +19,8 @@ import { useMessageActionShortcut } from "./message-action-shortcuts";
 import { ViewSourceDialog } from "./view-source-dialog";
 import { useCopyToAccount, useEmailExport, requestPrint } from "@/hooks/use-message-file-actions";
 import { BatchTagButton } from "./batch-tag-button";
-import { cn, cleanPreview } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { cleanMailListPreview } from "@/lib/mail-list-preview";
 import { Trash2, Mail, MailX, MailOpen, Loader2, SearchX, AlertTriangle, CalendarClock, ShieldCheck, ShieldAlert, Archive, MoreVertical, X, FolderX, Fish, FolderInput } from "@/components/icons";
 import { createPortal } from "react-dom";
 import { ContextMenu } from "@/components/ui/context-menu";
@@ -128,7 +129,8 @@ interface EmailListProps {
   onRowTick?: (email: Email) => void;
   /** `conversation`: every message of a conversation row, which the change covers. */
   onMarkAsRead?: (email: Email, read: boolean, conversation?: Email[]) => void;
-  onToggleStar?: (email: Email) => void;
+  /** `conversation`: every message of a conversation row; a starred row unstars them all (#1985). */
+  onToggleStar?: (email: Email, conversation?: Email[]) => void;
   onTogglePinned?: (email: Email) => void;
   onDelete?: (email: Email) => void;
   onArchive?: (email: Email) => void;
@@ -682,11 +684,14 @@ export function EmailList({
     const item = items[index];
     if (item?.kind !== 'row') return null;
     const latest = item.thread.latestEmail;
-    const emptyPreview = !cleanPreview(latest.preview) && !latest.searchSnippet?.preview;
-    const hasCode = showVerificationCodes && !!listVerificationCode(latest);
+    const emptyPreview = !cleanMailListPreview(latest.preview) && !latest.searchSnippet?.preview;
+    // A compact one-line Mountain View row shows its code before the subject,
+    // not on a chip line (#2031).
+    const codeOnChipLine = !(mountainViewList && isFocusedMailLayout && !densityShowsAttachmentChips(density));
+    const hasCode = codeOnChipLine && showVerificationCodes && !!listVerificationCode(latest);
     const chips = hasCode || (showAttachmentChips && densityShowsAttachmentChips(density) && !!onOpenAttachment && listRowShowsChips(latest, loadAttachments));
     return { key: `${isFocusedMailLayout}|${density}|${fontSize}|${showPreview}|${emptyPreview}|${chips}`, emptyPreview, chips };
-  }, [density, fontSize, isFocusedMailLayout, showPreview, showVerificationCodes, showAttachmentChips, items, onOpenAttachment, loadAttachments]);
+  }, [density, fontSize, isFocusedMailLayout, mountainViewList, showPreview, showVerificationCodes, showAttachmentChips, items, onOpenAttachment, loadAttachments]);
   // The height rows of each kind measured at last. A new list (another
   // folder, a search) is placed with them, so its rows need no correction
   // when they are measured: a guess a pixel off moved every row and drew
@@ -1199,15 +1204,21 @@ export function EmailList({
     }
   };
 
+  // The parent may pass a new onLoadMoreScheduled on every render (MailApp
+  // passes an inline one), and each new handleLoadMore restarts the wait for
+  // the next page below: renders for unrelated changes, a folder count pushed
+  // by the server say, would put the next page off for as long as they kept
+  // coming.
+  const { onLoadMoreScheduled: loadMoreScheduled } = useStableHandlers({ onLoadMoreScheduled });
   const handleLoadMore = useCallback(() => {
     if (isScheduledView) {
-      onLoadMoreScheduled?.();
+      loadMoreScheduled?.();
       return;
     }
     if (client && hasMoreEmails && !isLoadingMore && !isLoading) {
       loadMoreEmails(client);
     }
-  }, [client, hasMoreEmails, isLoadingMore, isLoading, isScheduledView, loadMoreEmails, onLoadMoreScheduled]);
+  }, [client, hasMoreEmails, isLoadingMore, isLoading, isScheduledView, loadMoreEmails, loadMoreScheduled]);
 
   // The messages of a thread as the list knows them, for onThreadExpand.
   const threadMembers = useCallback((threadKey: string): Email[] => (
@@ -1316,17 +1327,26 @@ export function EmailList({
   };
   const lastVirtualItemIndex = virtualItems[virtualItems.length - 1]?.index;
   const loadMoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // An empty list has no last row to reach. Rows deleted, moved or filed
+  // away one at a time, here or on another device, can empty it while the
+  // server still holds more, so it then asks for the next page itself. Once
+  // each time it runs empty: a page whose rows a plugin hides all would leave
+  // it empty, and it would ask for that page again and again.
+  const loadWhenEmptiedRef = useRef(false);
 
   // A folded "Everything else", or a folded last date group, has nothing
   // below to load into.
   const lastDateSection = dateSections?.[dateSections.length - 1];
   const loadsMore = !(sections && restCollapsed) && !(lastDateSection && collapsedDateGroups.has(lastDateSection.key));
   useEffect(() => {
-    if (lastVirtualItemIndex === undefined || !loadsMore) return;
-    if (lastVirtualItemIndex >= items.length - 5) {
+    if (items.length > 0) loadWhenEmptiedRef.current = true;
+    if (!loadsMore) return;
+    const emptied = items.length === 0 && loadWhenEmptiedRef.current;
+    if (emptied || (lastVirtualItemIndex !== undefined && lastVirtualItemIndex >= items.length - 5)) {
       // Clear any pending timer so we don't stack calls
       if (loadMoreTimerRef.current) clearTimeout(loadMoreTimerRef.current);
       loadMoreTimerRef.current = setTimeout(() => {
+        if (emptied) loadWhenEmptiedRef.current = false;
         handleLoadMore();
         loadMoreTimerRef.current = null;
       }, 150);
@@ -1897,7 +1917,8 @@ export function EmailList({
           onBatchForwardAsAttachment={onBatchForwardAsAttachment}
           unread={contextMenuConversation ? contextMenuConversation.hasUnread : undefined}
           onMarkAsRead={(read) => onMarkAsRead?.(contextMenuEmail!, read, contextMenuConversation?.emails)}
-          onToggleStar={() => onToggleStar?.(contextMenuEmail!)}
+          starred={contextMenuConversation ? contextMenuConversation.hasStarred : undefined}
+          onToggleStar={() => onToggleStar?.(contextMenuEmail!, contextMenuConversation?.emails)}
           onTogglePinned={onTogglePinned ? () => onTogglePinned(contextMenuEmail!) : undefined}
           onDelete={() => onDelete?.(contextMenuEmail!)}
           onArchive={() => onArchive?.(contextMenuEmail!)}

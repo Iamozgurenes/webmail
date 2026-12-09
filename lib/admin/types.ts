@@ -198,6 +198,13 @@ export interface AdminSidebarApp {
   openMode: 'tab' | 'inline';
   showOnMobile: boolean;
   /**
+   * The app reports its unread count to its rail icon (`bulwark:app-badge`
+   * from its own frame), so an inline app that says nothing within SILENT_MS of
+   * its frame's load is marked "?" (stores/sidebar-app-frames-store.ts). Every
+   * inline app's report is drawn; this only says to expect one.
+   */
+  badge?: boolean;
+  /**
    * Browser features an inline app of the policy may use in its frame
    * (lib/sidebar-apps.ts, SIDEBAR_APP_FEATURES). Never honoured for a user's
    * own app.
@@ -377,6 +384,11 @@ export const CONFIG_ENV_MAP: Record<string, { envVar?: string; fileEnvVar?: stri
   loginBackgroundDarkUrl: { envVar: 'LOGIN_BACKGROUND_DARK_URL', type: 'url', defaultValue: '' },
   loginBackgroundDim: { envVar: 'LOGIN_BACKGROUND_DIM', type: 'string', defaultValue: '' },
   loginBackgroundBlur: { envVar: 'LOGIN_BACKGROUND_BLUR', type: 'string', defaultValue: '' },
+  // Font files on this site that themes can name by family (#1277): a JSON
+  // list of { family, src, weight?, style?, unicodeRange? }. The root layout
+  // writes their @font-face rules (lib/theme-fonts.ts); theme CSS itself still
+  // can't load files.
+  themeFonts: { envVar: 'THEME_FONTS', type: 'json', defaultValue: [] },
   loginShowHeading: { envVar: 'LOGIN_SHOW_HEADING', type: 'boolean', defaultValue: true },
   loginShowSubtitle: { envVar: 'LOGIN_SHOW_SUBTITLE', type: 'boolean', defaultValue: true },
   // Hide the manual "I have a 2FA code" toggle on the login form. Deployments

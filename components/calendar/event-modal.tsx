@@ -7,6 +7,7 @@ import { toast } from "@/stores/toast-store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TimeField } from "@/components/ui/time-field";
+import { EventDateField } from "./event-date-field";
 import { LinkifiedText } from "@/components/ui/linkified-text";
 import { X, Trash2, Users, CalendarDays, CopyPlus, Pencil, Clock, MapPin, Video, Repeat, Bell, AlignLeft, AlertTriangle, MoreVertical, Lock, Maximize2, Minimize2, Paperclip } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
@@ -71,6 +72,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useConfirmDialog } from "@/hooks/use-confirm-dialog";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { useCvdColor } from "@/hooks/use-cvd-color";
+import { useNoThirdPartyTraffic } from "@/hooks/use-third-party-mode";
 import { gateLinkClick } from "@/lib/plugin-hook-result";
 import { useCollectionNames } from "@/hooks/use-collection-names";
 import { formatDurationDisplay } from "./event-detail-popover";
@@ -331,6 +333,7 @@ export function EventModal({
 }: EventModalProps) {
   const t = useTranslations("calendar");
   const paint = useCvdColor();
+  const noThirdParty = useNoThirdPartyTraffic();
   // Ids that tie each visible label to its field.
   const labelIdBase = useId();
   const labelFor = (key: string) => `${labelIdBase}-${key}`;
@@ -1345,7 +1348,7 @@ export function EventModal({
     const meeting = findMeetingLink(event);
     const virtualLoc = meeting?.uri ?? null;
     const locationHref = locationName
-      ? (() => { const action = locationAction(locationName, meeting); return action.kind === "url" ? action.uri : mapsUrl(action.query); })()
+      ? (() => { const action = locationAction(locationName, meeting); if (action.kind === "url") return action.uri; return noThirdParty ? null : mapsUrl(action.query); })()
       : null;
     const viewParticipants = getParticipantList(event, { resolveName: resolveContactName });
     const recurrenceLabel = getRecurrenceLabel(event, t, locale);
@@ -1477,7 +1480,7 @@ export function EventModal({
             {locationName && (
               <div className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-muted-foreground mt-0.5 flex-shrink-0" />
-                {/* A URL opens as a link, a postal address in the maps, as on the card. */}
+                {/* A URL opens as a link, a postal address in the maps, as on the card; no maps link while third-party traffic is off (#903). */}
                 <a href={locationHref ?? undefined} target="_blank" rel="noreferrer" onClick={gateLinkClick} onAuxClick={gateLinkClick} className="text-sm text-primary hover:underline min-w-0 break-words" title={locationName}>
                   {/^https?:\/\//i.test(locationName)
                     ? (() => { try { return new URL(locationName).hostname; } catch { return locationName; } })()
@@ -1652,16 +1655,12 @@ export function EventModal({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor={labelFor("start_date")} className="text-sm font-medium mb-1 block">{t("form.start_date")}</label>
-              <input
-                id={labelFor("start_date")}
-                type="date"
-                value={startDate}
-                onChange={(e) => handleStartDateChange(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
-              />
-            </div>
+            <EventDateField
+              id={labelFor("start_date")}
+              label={t("form.start_date")}
+              value={startDate}
+              onChange={handleStartDateChange}
+            />
             {!allDay && (
               <div>
                 <label htmlFor={labelFor("start_time")} className="text-sm font-medium mb-1 block">{t("form.start_time")}</label>
@@ -1673,16 +1672,12 @@ export function EventModal({
                 />
               </div>
             )}
-            <div>
-              <label htmlFor={labelFor("end_date")} className="text-sm font-medium mb-1 block">{t("form.end_date")}</label>
-              <input
-                id={labelFor("end_date")}
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-hidden"
-              />
-            </div>
+            <EventDateField
+              id={labelFor("end_date")}
+              label={t("form.end_date")}
+              value={endDate}
+              onChange={setEndDate}
+            />
             {!allDay && (
               <div>
                 <label htmlFor={labelFor("end_time")} className="text-sm font-medium mb-1 block">{t("form.end_time")}</label>

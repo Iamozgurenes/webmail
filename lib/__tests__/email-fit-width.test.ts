@@ -131,6 +131,74 @@ describe('releaseFixedWidthTables', () => {
   });
 });
 
+describe('the 80-character reading column', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+    document.body.removeAttribute('data-bulwark-measure-released');
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, get: () => 654 });
+  });
+
+  function bodyWidths(client: number, scroll: number) {
+    Object.defineProperty(document.body, 'clientWidth', { configurable: true, get: () => client });
+    Object.defineProperty(document.body, 'scrollWidth', { configurable: true, get: () => scroll });
+    Object.defineProperty(document.documentElement, 'scrollWidth', { configurable: true, get: () => 0 });
+  }
+
+  it('lets a newsletter laid out wider than the column use the whole card', () => {
+    bodyWidths(452, 632);
+    fitEmailBodyWidth(document, { enabled: false, readingMeasure: true });
+    expect(document.body.hasAttribute('data-bulwark-measure-released')).toBe(true);
+  });
+
+  it('puts the column back when the wide part folds away again', () => {
+    let scroll = 632;
+    Object.defineProperty(document.body, 'clientWidth', { configurable: true, get: () => (document.body.hasAttribute('data-bulwark-measure-released') ? 654 : 452) });
+    Object.defineProperty(document.body, 'scrollWidth', { configurable: true, get: () => scroll });
+    Object.defineProperty(document.documentElement, 'scrollWidth', { configurable: true, get: () => 0 });
+    fitEmailBodyWidth(document, { enabled: false, readingMeasure: true });
+    expect(document.body.hasAttribute('data-bulwark-measure-released')).toBe(true);
+    scroll = 452;
+    fitEmailBodyWidth(document, { enabled: false, readingMeasure: true });
+    expect(document.body.hasAttribute('data-bulwark-measure-released')).toBe(false);
+  });
+
+  it('keeps a newsletter it narrowed to the card out of the column on the next fit', () => {
+    document.body.insertAdjacentHTML('beforeend', '<table width="800"><tr><td>news</td></tr></table>');
+    const table = document.body.lastElementChild as HTMLTableElement;
+    Object.defineProperty(table, 'offsetWidth', { configurable: true, get: () => (table.hasAttribute('data-bulwark-fit-released') ? 654 : 800) });
+    const released = () => document.body.hasAttribute('data-bulwark-measure-released');
+    Object.defineProperty(document.body, 'clientWidth', { configurable: true, get: () => (released() ? 654 : 452) });
+    Object.defineProperty(document.body, 'scrollWidth', { configurable: true, get: () => (table.hasAttribute('data-bulwark-fit-released') ? document.body.clientWidth : 800) });
+    Object.defineProperty(document.documentElement, 'scrollWidth', { configurable: true, get: () => 0 });
+    fitEmailBodyWidth(document, { enabled: false, readingMeasure: true });
+    expect(table.hasAttribute('data-bulwark-fit-released')).toBe(true);
+    fitEmailBodyWidth(document, { enabled: false, readingMeasure: true });
+    expect(released()).toBe(true);
+  });
+
+  it('keeps text that wraps inside the column in it', () => {
+    bodyWidths(452, 452);
+    fitEmailBodyWidth(document, { enabled: false, readingMeasure: true });
+    expect(document.body.hasAttribute('data-bulwark-measure-released')).toBe(false);
+  });
+
+  it('lets out a newsletter table that Chrome caps to the column instead of overflowing', () => {
+    // Chrome holds <table width="600"> to the viewer's max-width: 100%, so
+    // nothing overflows; the table's own width still says it was laid out wider.
+    document.body.insertAdjacentHTML('beforeend', '<table width="600"><tr><td>news</td></tr></table>');
+    bodyWidths(452, 452);
+    fitEmailBodyWidth(document, { enabled: false, readingMeasure: true });
+    expect(document.body.hasAttribute('data-bulwark-measure-released')).toBe(true);
+  });
+
+  it('leaves the body alone when the reading width holds no column', () => {
+    document.body.insertAdjacentHTML('beforeend', '<table width="600"><tr><td>news</td></tr></table>');
+    bodyWidths(452, 632);
+    fitEmailBodyWidth(document, { enabled: false });
+    expect(document.body.hasAttribute('data-bulwark-measure-released')).toBe(false);
+  });
+});
+
 describe('fitEmailBodyWidth', () => {
   beforeEach(() => {
     document.body.innerHTML = '';

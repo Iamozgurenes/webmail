@@ -186,6 +186,11 @@ function needsKeys(el: Element): boolean {
   return el instanceof HTMLInputElement && !isSingleLineText(el) && !/^(button|submit|reset|checkbox|radio|color|file|image)$/.test(el.type);
 }
 
+/** A list's filter field (`data-menu-filter`) with nothing typed in it. */
+function isEmptyMenuFilter(el: Element): boolean {
+  return el.hasAttribute("data-menu-filter") && (el as HTMLInputElement).value.trim() === "";
+}
+
 /** Marks the part of a menu or submenu that scrolls when it is taller than the window. */
 const SCROLL_ATTRIBUTE = "data-menu-scroll";
 
@@ -313,9 +318,11 @@ function useMenuLevel(recentTouch: () => boolean): MenuLevel {
     }
     timer.current = setTimeout(() => {
       // A field in the open submenu has the focus, e.g. a color input whose
-      // system dialog is up: closing would drop its answer (#1366).
+      // system dialog is up: closing would drop its answer (#1366). Not an
+      // empty list filter: the Move list's takes the focus as the list
+      // opens, and would keep the list open over every other entry.
       const active = document.activeElement;
-      if (active?.tagName === "INPUT" && active.closest("[data-submenu-panel]")) return;
+      if (active?.tagName === "INPUT" && active.closest("[data-submenu-panel]") && !isEmptyMenuFilter(active)) return;
       setOpenId(id);
     }, delay);
   }, []);
@@ -688,6 +695,8 @@ interface ContextMenuItemProps {
   title?: string;
   /** A second line under the label, e.g. why the item is disabled. */
   hint?: string;
+  /** The open page's entry, in a menu of places to go: marked as the rail marks it. */
+  current?: boolean;
 }
 
 export function ContextMenuItem({
@@ -701,6 +710,7 @@ export function ContextMenuItem({
   testId,
   title,
   hint,
+  current = false,
 }: ContextMenuItemProps) {
   const level = useContext(MenuLevelContext);
   return (
@@ -710,9 +720,11 @@ export function ContextMenuItem({
       data-testid={testId}
       disabled={disabled}
       title={title}
+      aria-current={current ? "page" : undefined}
       className={cn(
         // 44px rows on a touch screen (R7); the desktop keeps its density.
         "w-full px-3 py-1.5 text-sm text-start flex items-center gap-2 pointer-coarse:min-h-11",
+        current && "text-primary font-medium",
         "transition-colors duration-150",
         "focus:outline-none focus-visible:bg-muted",
         disabled && "opacity-50 cursor-not-allowed",

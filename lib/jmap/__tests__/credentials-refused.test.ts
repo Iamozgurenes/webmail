@@ -121,13 +121,145 @@ describe('a password login', () => {
     await client.ping().catch(() => {});
     expect(refused).toEqual([0, 90_000]);
 
+    // After the hold of the second refusal (two minutes).
     answers = { api: echo, session };
-    now.mockReturnValue(1_100_000);
+    now.mockReturnValue(1_300_000);
     await client.ping();
     answers = { api: problem, session: problem };
-    now.mockReturnValue(1_200_000);
+    now.mockReturnValue(1_400_000);
     await client.ping().catch(() => {});
     expect(refused).toEqual([0, 90_000, 0]);
+    client.disconnect();
+  });
+});
+
+describe('after a refusal (#1966)', () => {
+  // The issue's tab: the push stream fell back to polling every 3 s, and each
+  // refused poll was followed by a session request. Stalwart bans an address
+  // after 30 failed logins.
+  let sent: string[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    sent = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input);
+      sent.push(url);
+      return url.includes('/.well-known/jmap') ? answers.session() : answers.api();
+    }));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function pollFor(ms: number, client: JMAPClient): Promise<void> {
+    for (let t = 0; t < ms; t += 3_000) {
+      client.ping().catch(() => {});
+      await vi.advanceTimersByTimeAsync(3_000);
+    }
+  }
+
+  it('sends nothing for a minute, then one try that confirms it and signs out', async () => {
+    const { client, refused } = await connectedBasic();
+    client.onCredentialsRefused((ms) => {
+      refused.push(ms);
+      // What the auth store does once the refusal lasted a minute.
+      if (ms >= 60_000) client.disconnect();
+    });
+    sent = [];
+    answers = { api: problem, session: problem };
+
+    await pollFor(5 * 60_000, client);
+
+    expect(refused).toHaveLength(2);
+    expect(refused[1]).toBeGreaterThanOrEqual(60_000);
+    expect(sent.length).toBeLessThanOrEqual(6);
+  });
+
+  it('fails the requests in between without sending them', async () => {
+    const { client } = await connectedBasic();
+    answers = { api: problem, session: problem };
+    await client.ping().catch(() => {});
+    sent = [];
+
+    await expect(client.ping()).rejects.toMatchObject({ name: 'CredentialsRefusedError' });
+    await vi.advanceTimersByTimeAsync(59_000);
+    await expect(client.ping()).rejects.toMatchObject({ name: 'CredentialsRefusedError' });
+    expect(sent).toEqual([]);
+    client.disconnect();
+  });
+
+  it('goes on as before when the login is accepted again after the minute', async () => {
+    const { client, refused } = await connectedBasic();
+    answers = { api: problem, session: problem };
+    await client.ping().catch(() => {});
+    answers = { api: echo, session };
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(client.ping()).resolves.toBeUndefined();
+    expect(refused).toEqual([0]);
+    client.disconnect();
+  });
+
+  // WebKit drops the Authorization header on the redirect from
+  // /.well-known/jmap, Stalwart answers that request with an empty session,
+  // and the client asks the final URL again with credentials.
+  function redirectedTo(res: Response, url: string): Response {
+    Object.defineProperty(res, 'redirected', { value: true });
+    Object.defineProperty(res, 'url', { value: url });
+    return res;
+  }
+  const emptySession = () => new Response(JSON.stringify({ accounts: {}, username: '', capabilities: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  function stubWebKit(resent: () => Response): void {
+    vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+      const url = String(input);
+      sent.push(url);
+      if (url.includes('/.well-known/jmap')) return redirectedTo(emptySession(), `${SERVER}/jmap/session`);
+      if (url.endsWith('/jmap/session')) return resent();
+      return problem();
+    }));
+  }
+
+  it('signs out in WebKit too, where the redirected session request goes without the password', async () => {
+    const { client, refused } = await connectedBasic();
+    client.onCredentialsRefused((ms) => {
+      refused.push(ms);
+      if (ms >= 60_000) client.disconnect();
+    });
+    sent = [];
+    stubWebKit(problem);
+
+    await pollFor(5 * 60_000, client);
+
+    expect(refused).toHaveLength(2);
+    expect(refused[1]).toBeGreaterThanOrEqual(60_000);
+    expect(sent.length).toBeLessThanOrEqual(6);
+  });
+
+  it('waits when the request sent again after the redirect gets 429', async () => {
+    const { client } = await connectedBasic();
+    stubWebKit(() => new Response('', { status: 429 }));
+    await client.ping().catch(() => {});
+    sent = [];
+
+    await expect(client.ping()).rejects.toMatchObject({ name: 'RateLimitError' });
+    await vi.advanceTimersByTimeAsync(59_000);
+    await expect(client.ping()).rejects.toMatchObject({ name: 'RateLimitError' });
+    expect(sent).toEqual([]);
+    client.disconnect();
+  });
+
+  it('asks less and less often in a window that doesn\'t sign out', async () => {
+    const { client } = await connectedBasic();
+    sent = [];
+    answers = { api: problem, session: problem };
+
+    await pollFor(60 * 60_000, client);
+
+    // Tries at 0, 1, 3, 7, 15, 30 and 45 minutes, two requests each.
+    expect(sent.length).toBeLessThan(30);
     client.disconnect();
   });
 });

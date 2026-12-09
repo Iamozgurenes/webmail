@@ -47,7 +47,7 @@ import {
   mergeSyncedSubscriptions,
   subscriptionOwnerFor,
 } from '@/lib/calendar-subscription-sync';
-import { isSettingsLoadSettled, onSettingsLoadSettled, registerCalendarSubscriptionSyncBridge, useSettingsStore } from './settings-store';
+import { isSettingsLoadSettled, noteCalendarViewChange, onSettingsLoadSettled, registerCalendarSubscriptionSyncBridge, registerCalendarViewSyncBridge, useSettingsStore } from './settings-store';
 import { applyVisibilityChoices, choicesFromLocalSelection, visibilityKeyOf, withVisibilityChoice } from '@/lib/calendar-visibility';
 import { generateAccountId } from '@/lib/account-utils';
 import { noteRefreshed, oneTabChecks, refreshedInAnyTab } from '@/lib/ical-subscription-refresh';
@@ -489,27 +489,34 @@ async function destroyBrowserOccurrence(
 // positional and reshuffle whenever a series' overrides change, so after
 // mutating an occurrence (or a base event with occurrences in view) the
 // visible range is reloaded to pick up the new ids; the optimistic store
-// update stays in place until then. Concurrent callers share one fetch.
-let refetchVisibleRange: (() => Promise<void>) | null = null;
-let refetchVisibleRangeInFlight: Promise<void> | null = null;
+// update stays in place until then. Only the account written to is
+// reloaded: a reload of every calendar shared with the user took seconds
+// after each save (#1857). Concurrent callers for one account share a fetch.
+let refetchVisibleRange: ((accountId: string | undefined) => Promise<void>) | null = null;
+let refetchVisibleRangeInFlight: { accountId: string | undefined; promise: Promise<void> } | null = null;
 
 // Range loads overlap when the view moves on while one is still out. Only the
 // latest writes the store - its events, its range and whether it failed; an
 // earlier one that finishes after it, well or not, is dropped.
 let rangeLoadSeq = 0;
 
-async function refetchAfterOccurrenceMutation(): Promise<void> {
+/** `accountId`: the JMAP account the change was written to (undefined: the own one). */
+async function refetchAfterOccurrenceMutation(accountId: string | undefined): Promise<void> {
   if (!refetchVisibleRange) return;
-  if (!refetchVisibleRangeInFlight) {
-    refetchVisibleRangeInFlight = refetchVisibleRange()
-      .catch((error) => {
-        debug.error('Failed to refresh events after an occurrence change:', error);
-      })
-      .finally(() => {
-        refetchVisibleRangeInFlight = null;
-      });
+  if (!refetchVisibleRangeInFlight || refetchVisibleRangeInFlight.accountId !== accountId) {
+    const inFlight: { accountId: string | undefined; promise: Promise<void> } = {
+      accountId,
+      promise: refetchVisibleRange(accountId)
+        .catch((error) => {
+          debug.error('Failed to refresh events after an occurrence change:', error);
+        })
+        .finally(() => {
+          if (refetchVisibleRangeInFlight === inFlight) refetchVisibleRangeInFlight = null;
+        }),
+    };
+    refetchVisibleRangeInFlight = inFlight;
   }
-  await refetchVisibleRangeInFlight;
+  await refetchVisibleRangeInFlight.promise;
 }
 
 /**
@@ -1253,12 +1260,16 @@ export const useCalendarStore = create<CalendarStore>()(
         const merged = get().accountClients;
         if (merged) return get().fetchAllAccountsEvents(merged, start, end, options);
         const epoch = currentStoreEpoch();
-        refetchVisibleRange = () => get().fetchEvents(client, start, end, { silent: true });
+        refetchVisibleRange = async (accountId) => get().fetchEvents(client, start, end, {
+          silent: true,
+          accountIds: [accountId ?? client.getCalendarsAccountId()],
+        });
         // Some accounts only, when the events on screen are this range's
-        // and no plugin adds to them.
+        // (after a failed load they are the range's before) and no plugin
+        // adds to them.
         const range = get().dateRange;
         const accountIds = options?.accountIds && calendarHooks.onFetchingEvents.size === 0
-          && range?.start === start && range.end === end
+          && range?.start === start && range.end === end && !get().eventsLoadError
           ? options.accountIds
           : undefined;
         const seq = ++rangeLoadSeq;
@@ -1551,7 +1562,7 @@ export const useCalendarStore = create<CalendarStore>()(
           // expands (on the server, or in the browser): until then the grid
           // had the series itself, once, at its first occurrence.
           if ((mappedCreated.recurrenceRules?.length ?? 0) > 0) {
-            await refetchAfterOccurrenceMutation();
+            await refetchAfterOccurrenceMutation(mappedCreated.accountId ?? targetAccountId);
           }
           void calendarHooks.onAfterEventCreate.emit(eventToView(mappedCreated));
           // Invitation emails are sent by the server: `sendSchedulingMessages`
@@ -1593,11 +1604,17 @@ export const useCalendarStore = create<CalendarStore>()(
           }
           // Remap namespaced calendarIds back to original IDs
           const cleanUpdates = sanitizeOutgoingCalendarEventData(withInstanceTimeZone(storeEvent, { ...updates }));
+          // The store id each raw id came from. Raw ids repeat across accounts
+          // (every Stalwart account's default calendar is "b"), so the store
+          // keeps its own ids, not the raw ones (#1970).
+          const storeCalendarIds = new Map<string, string>();
           if (cleanUpdates.calendarIds) {
             const remapped: Record<string, boolean> = {};
             for (const [calId, v] of Object.entries(cleanUpdates.calendarIds)) {
               const cal = get().calendars.find(c => c.id === calId);
-              remapped[cal?.originalId || calId] = v;
+              const rawId = cal?.originalId || calId;
+              remapped[rawId] = v;
+              storeCalendarIds.set(rawId, calId);
             }
             cleanUpdates.calendarIds = remapped;
           }
@@ -1642,6 +1659,13 @@ export const useCalendarStore = create<CalendarStore>()(
               options?.keepSequence ? { keepSequence: true } : undefined,
             );
           }
+          if (localUpdates.calendarIds) {
+            localUpdates = {
+              ...localUpdates,
+              calendarIds: Object.fromEntries(Object.entries(localUpdates.calendarIds)
+                .map(([rawId, v]) => [storeCalendarIds.get(rawId) ?? rawId, v])),
+            };
+          }
           // The event as it is after the change, before a refetch reshuffles
           // occurrence ids: for a single-occurrence edit this is that occurrence.
           let updatedEvent: CalendarEvent | undefined;
@@ -1682,7 +1706,7 @@ export const useCalendarStore = create<CalendarStore>()(
           // single event again - changes which occurrences the grid shows.
           const changesSeries = 'recurrenceRules' in cleanUpdates || (storeEvent?.recurrenceRules?.length ?? 0) > 0;
           if (target.isOccurrence || target.isBrowserOccurrence || changesSeries || hasExpandedOccurrencesOf(get().events, realId, target)) {
-            await refetchAfterOccurrenceMutation();
+            await refetchAfterOccurrenceMutation(targetAccountId);
           }
           // Update emails (iTIP REQUEST/REPLY) are sent by the server via the
           // `sendSchedulingMessages` argument already passed above - a manual
@@ -1759,7 +1783,7 @@ export const useCalendarStore = create<CalendarStore>()(
           // the other occurrences in view still show the old status, after an
           // occurrence answer the synthetic ids / overrides are stale.
           if (occurrence || storeEvent?.recurrenceId || hasExpandedOccurrencesOf(get().events, realId, target)) {
-            await refetchAfterOccurrenceMutation();
+            await refetchAfterOccurrenceMutation(targetAccountId);
           }
         } catch (error) {
           debug.error('Failed to RSVP:', error);
@@ -1810,7 +1834,7 @@ export const useCalendarStore = create<CalendarStore>()(
           }));
           void calendarHooks.onAfterEventDelete.emit({ eventId: id, title });
           if (target.isOccurrence || target.isBrowserOccurrence || hadOccurrences) {
-            await refetchAfterOccurrenceMutation();
+            await refetchAfterOccurrenceMutation(targetAccountId);
           }
         } catch (error) {
           debug.error('Failed to delete event:', error);
@@ -1835,7 +1859,10 @@ export const useCalendarStore = create<CalendarStore>()(
         const previous = get().viewMode;
         calendarStorage.claim('viewMode');
         set({ viewMode: view });
-        if (previous !== view) void calendarHooks.onCalendarViewChange.emit({ view });
+        if (previous !== view) {
+          void calendarHooks.onCalendarViewChange.emit({ view });
+          noteCalendarViewChange();
+        }
       },
 
       showViewMode: (mode) => {
@@ -2897,6 +2924,17 @@ registerCalendarSubscriptionSyncBridge(
     }
   })
 );
+
+// The view goes to the user's other devices with the synced settings (#1953).
+registerCalendarViewSyncBridge({
+  get: () => useCalendarStore.getState().viewMode,
+  apply: (view) => {
+    if (!isCalendarViewMode(view) || view === useCalendarStore.getState().viewMode) return;
+    calendarStorage.claim('viewMode');
+    useCalendarStore.setState({ viewMode: view });
+    void calendarHooks.onCalendarViewChange.emit({ view });
+  },
+});
 
 // Choices that arrive with the synced settings (a sign-in, an account's
 // settings loaded) show and hide the calendars on screen (#1845).

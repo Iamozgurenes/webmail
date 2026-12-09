@@ -17,7 +17,7 @@ import { PrincipalsRequestError } from '@/lib/jmap/principals-error';
 import { PartialAccountsError, partialAccounts, withFailedAccountsKept } from '@/lib/jmap/partial-accounts';
 import type { Email, Principal } from '@/lib/jmap/types';
 import { currentStoreEpoch } from '@/lib/store-epoch';
-import { planGroupMoves, type MergePlan } from '@/lib/contacts/merge';
+import { membersOfGroup, planGroupMoves, type MergePlan } from '@/lib/contacts/merge';
 import { planRelatedToCleanup } from '@/lib/contact-related';
 
 /** What a merge changed, to put it back with Undo. */
@@ -283,6 +283,30 @@ export function getContactDisplayName(contact: ContactCard): string {
   return '';
 }
 
+/**
+ * The card an address belongs to, matched case-insensitively. A message
+ * header that carries the address alone uses the card's name, as a desktop
+ * mail app reading its address book does.
+ */
+export function findContactByAddress(contacts: ContactCard[] | null | undefined, address: string): ContactCard | null {
+  const wanted = address.trim().toLowerCase();
+  if (!wanted || !contacts) return null;
+  return contacts.find((contact) =>
+    !!contact.emails && Object.values(contact.emails).some((e) => e.address.toLowerCase() === wanted),
+  ) ?? null;
+}
+
+/**
+ * The card's name on its own, '' when the card carries none: the address
+ * `getContactDisplayName` falls back to is not a name to show in a header.
+ */
+export function getContactNameOnly(contact: ContactCard): string {
+  const shown = getContactDisplayName(contact);
+  if (!shown) return '';
+  const emails = contact.emails ? Object.values(contact.emails) : [];
+  return emails.some((e) => e.address.toLowerCase() === shown.toLowerCase()) ? '' : shown;
+}
+
 // Name used to order (and letter-group) the contact list. With `byLastName`
 // the surname leads ("Smith, Alice") so family members sit together (#963).
 // Contacts without a structured surname fall back to the last word of
@@ -314,6 +338,29 @@ export function getContactSortName(contact: ContactCard, byLastName: boolean): s
 export function getContactPrimaryEmail(contact: ContactCard): string {
   if (!contact.emails) return '';
   return Object.values(contact.emails)[0]?.address || '';
+}
+
+/**
+ * The address a group member key names, when it is a mailto: URI rather than
+ * a card's uid. Groups from CardDAV clients and migrated distribution lists
+ * name members that way (RFC 6350 §6.6.5), and Stalwart keeps it verbatim.
+ */
+export function memberKeyAddress(key: string): string | null {
+  if (!/^mailto:/i.test(key)) return null;
+  let address = key.slice('mailto:'.length).split('?')[0];
+  try {
+    address = decodeURIComponent(address);
+  } catch {
+    // Not %-encoded as it should be: the address as written.
+  }
+  address = address.trim();
+  return address.includes('@') ? address : null;
+}
+
+/** One recipient of a group: a card member's name and address, or a bare address. */
+export interface GroupRecipient {
+  name?: string;
+  email: string;
 }
 
 // Some JMAP servers (notably Stalwart, see issue #307) emit photo data URIs
@@ -672,6 +719,13 @@ interface ContactStore {
   getGroups: () => ContactCard[];
   getIndividuals: () => ContactCard[];
   getGroupMembers: (groupId: string) => ContactCard[];
+  /**
+   * Whom mail to the group reaches: its card members with an address, then
+   * the members it names by a mailto: address only, deduplicated.
+   */
+  getGroupRecipients: (groupId: string) => GroupRecipient[];
+  /** Addresses the group names by mailto: only, with no card member of that address. */
+  getGroupAddressMembers: (groupId: string) => string[];
   /**
    * Created in the login of its members; members of two logins are refused
    * (MixedGroupAccountsError). `localAccountId`: the login for a group
@@ -1227,8 +1281,7 @@ export const useContactStore = create<ContactStore>()(
             const groupName = getContactDisplayName(contact);
             const rank = matchRank(lower, groupName);
             if (rank >= 0) {
-              const memberCount = get().getGroupMembers(contact.id)
-                .filter(m => getContactPrimaryEmail(m).trim()).length;
+              const memberCount = get().getGroupRecipients(contact.id).length;
               if (memberCount > 0) {
                 add({ name: groupName, email: '', group: { id: contact.id, memberCount } }, rank);
               }
@@ -1314,18 +1367,43 @@ export const useContactStore = create<ContactStore>()(
       getGroupMembers: (groupId) => {
         const { contacts } = get();
         const group = contacts.find(c => c.id === groupId);
+        // The same matching as the member's own page (groupsOfContact): a
+        // member listed by its server id is found when the card's id carries
+        // an account or login prefix (#11 in bulwarkmail/desktop).
+        return group ? membersOfGroup(group, contacts) : [];
+      },
+
+      getGroupAddressMembers: (groupId) => {
+        const group = get().contacts.find(c => c.id === groupId);
         if (!group?.members) return [];
-        const memberKeys = Object.keys(group.members).filter(k => group.members![k]);
-        // Normalize: strip urn:uuid: prefix for matching
-        const normalizedKeys = memberKeys.map(k => k.startsWith('urn:uuid:') ? k.slice(9) : k);
-        return contacts.filter(c => {
-          if (memberKeys.includes(c.id) || normalizedKeys.includes(c.id)) return true;
-          if (c.uid) {
-            const bareUid = c.uid.startsWith('urn:uuid:') ? c.uid.slice(9) : c.uid;
-            return memberKeys.includes(c.uid) || normalizedKeys.includes(bareUid);
-          }
-          return false;
-        });
+        const known = new Set(get().getGroupMembers(groupId)
+          .flatMap(m => Object.values(m.emails ?? {}).map(e => e.address?.trim().toLowerCase()).filter(Boolean)));
+        const addresses: string[] = [];
+        for (const [key, included] of Object.entries(group.members)) {
+          const address = included ? memberKeyAddress(key) : null;
+          if (!address || known.has(address.toLowerCase())) continue;
+          known.add(address.toLowerCase());
+          addresses.push(address);
+        }
+        return addresses;
+      },
+
+      getGroupRecipients: (groupId) => {
+        const seen = new Set<string>();
+        const recipients: GroupRecipient[] = [];
+        for (const member of get().getGroupMembers(groupId)) {
+          const email = getContactPrimaryEmail(member).trim();
+          if (!email || seen.has(email.toLowerCase())) continue;
+          seen.add(email.toLowerCase());
+          const name = getContactDisplayName(member);
+          recipients.push({ name: name && name !== email ? name : undefined, email });
+        }
+        for (const email of get().getGroupAddressMembers(groupId)) {
+          if (seen.has(email.toLowerCase())) continue;
+          seen.add(email.toLowerCase());
+          recipients.push({ email });
+        }
+        return recipients;
       },
 
       createGroup: async (client, name, memberIds, localAccountId) => {

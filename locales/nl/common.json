@@ -79,6 +79,19 @@
       "confirm": "Hand over to the app",
       "cancel": "Stay in the webmail"
     },
+    "web_app": {
+      "entry_title": "Voer de code uit je browser in",
+      "code_label": "Code",
+      "continue": "Doorgaan",
+      "cancel": "Annuleren",
+      "start_again": "Opnieuw beginnen",
+      "wrong_code": "Verkeerde code. Nog {count, plural, one {# poging} other {# pogingen}}.",
+      "not_ready": "Rond eerst het inloggen in je browser af.",
+      "failed": "Inloggen is mislukt. Probeer het opnieuw.",
+      "expired": "Deze inlogpoging is verlopen.",
+      "display_title": "Voer deze code in {app} in",
+      "display_warning": "Voer hem alleen in {app} op dit apparaat in. Geef deze code nooit aan iemand anders."
+    },
     "oauth_completing": "Aanmelding voltooien...",
     "oauth_error": {
       "title": "Authenticatie mislukt",
@@ -216,12 +229,15 @@
     "show_fewer_tags": "Minder tonen",
     "folders": "Mappen",
     "your_folders": "Je mappen",
+    "favorites": "Favorieten",
     "create_folder": "Map maken",
     "show_more": "Meer",
     "show_fewer": "Minder",
     "mail": "E-mail",
     "nav_label": "Navigatie",
     "add_app": "Apps",
+    "more_apps": "Meer",
+    "more_apps_marked": "Meer, met nieuwe items",
     "shared": "Gedeeld",
     "shared_account_hidden": "Verborgen in de zijbalk. Zet het weer aan via Instellingen › Indeling.",
     "notifications_muted": "Meldingen gedempt",
@@ -554,6 +570,7 @@
     "read": "Gelezen",
     "move": "Verplaatsen",
     "print": "Afdrukken",
+    "print_all": "Alles afdrukken",
     "view_source": "Bron bekijken",
     "fullscreen": "Volledig scherm",
     "exit_fullscreen": "Volledig scherm sluiten",
@@ -1288,6 +1305,7 @@
       "link_address": "Linkadres",
       "link_text": "Tekst",
       "link_invalid": "Het adres mag geen spaties bevatten",
+      "link_unsupported": "Dit adres kan geen link zijn. Schrijf voor een bestand of netwerkmap het pad als tekst.",
       "table": "Tabel",
       "format_painter": "Opmaak overbrengen",
       "clear_formatting": "Opmaak wissen",
@@ -1550,8 +1568,7 @@
     "edit_as_html": "Bewerken als HTML",
     "edit_formatted": "Terug naar de editor met opmaak",
     "html_source_label": "Handtekening als HTML",
-    "signature_size": "{bytes} van {max} bytes gebruikt",
-    "signature_too_long": "Te lang voor de server ({bytes} van {max} bytes). Maak hem korter."
+    "signature_refused": "De server nam een handtekening van deze lengte niet aan ({bytes} bytes). Maak hem korter."
   },
   "retention_notice": {
     "line": "Berichten hier worden {count, plural, one {# dag} other {# dagen}} nadat ze hierheen zijn verplaatst verwijderd."
@@ -2278,6 +2295,10 @@
       "always_light_mode": {
         "label": "E-mails altijd in lichte modus weergeven",
         "description": "E-mails, en de tekst die je schrijft, op een lichte achtergrond tonen, ook als de app in donkere modus staat"
+      },
+      "always_collapse_quotes": {
+        "label": "Geciteerde tekst altijd inklappen",
+        "description": "Verbergt geciteerde tekst achter •••, ook als er een antwoord of handtekening op volgt. Staat dit uit, dan wordt alleen een citaat aan het einde van een bericht ingeklapt."
       },
       "external_content": {
         "label": "Externe inhoud",
@@ -3541,8 +3562,9 @@
       },
       "reading_width": {
         "label": "Leesbreedte",
-        "description": "Houdt regels in berichten op ongeveer 80 tekens, zodat je ogen niet zo ver hoeven te reizen.",
+        "description": "Voorkomt dat berichten zich over brede schermen uitrekken, zodat je ogen niet zo ver hoeven te reizen.",
         "full": "Volledige breedte",
+        "centered": "Gecentreerd",
         "comfortable": "Ongeveer 80 tekens"
       },
       "reading_mask": {
@@ -4208,6 +4230,8 @@
     "hide_shared_account": "Verbergen in zijbalk",
     "move_shared_account_up": "Omhoog verplaatsen",
     "move_shared_account_down": "Omlaag verplaatsen",
+    "add_to_favorites": "Toevoegen aan favorieten",
+    "remove_from_favorites": "Verwijderen uit favorieten",
     "mute_notifications": "Meldingen dempen",
     "unmute_notifications": "Meldingen inschakelen",
     "mute_account_notifications": "Meldingen voor dit account dempen",
@@ -4435,6 +4459,8 @@
       "description": "De handtekening van je organisatie toont deze gegevens. Vul ze één keer in; elk adres waarvan je verzendt gebruikt ze.",
       "preview": "Je handtekening",
       "fields": {
+        "name_prefix": "Titel voor de naam",
+        "name_suffix": "Titel achter de naam",
         "title": "Functie",
         "department": "Afdeling",
         "phone": "Telefoon",
@@ -5223,6 +5249,12 @@
       "this_event": "Alleen dit evenement",
       "this_and_future": "Dit en volgende evenementen",
       "all_events": "Alle evenementen",
+      "edit_task_title": "Terugkerende taak bewerken",
+      "delete_task_question": "Terugkerende taak verwijderen?",
+      "task_description": "Dit is een terugkerende taak. Welke taken wilt u wijzigen?",
+      "this_task": "Alleen deze taak",
+      "this_and_future_tasks": "Deze en volgende taken",
+      "all_tasks": "Alle taken",
       "cancel": "Annuleren",
       "save": "Opslaan",
       "delete": "Verwijderen",
@@ -5720,6 +5752,19 @@
     "week_all_days": "Hele week tonen",
     "week_days_short": "{count, plural, one {# dag} other {# dagen}}",
     "print": "Afdrukken…"
+  },
+  "saved_searches": {
+    "title": "Opgeslagen zoekopdrachten",
+    "save": "Zoekopdracht opslaan",
+    "update": "Opgeslagen zoekopdracht bijwerken",
+    "name": "Naam van de zoekopdracht",
+    "rename": "Opgeslagen zoekopdracht hernoemen",
+    "rename_item": "Hernoemen…",
+    "delete": "Opgeslagen zoekopdracht verwijderen",
+    "confirm_delete": "Opgeslagen zoekopdracht ‘{name}’ verwijderen?",
+    "actions": "Acties voor {name}",
+    "plugin_filter": "Verwijder het plug-infilter om deze zoekopdracht op te slaan.",
+    "account_scope": "Open een map in het actieve e-mailaccount om een zoekopdracht op te slaan."
   },
   "advanced_search": {
     "title": "Geavanceerd zoeken",
@@ -6420,6 +6465,11 @@
   "event_from_mail": {
     "menu": "Afspraak maken…",
     "link_line": "E-mail: {link}"
+  },
+  "save_as_template": {
+    "read_failed": "Kon het bericht niet lezen. Probeer het opnieuw.",
+    "images_dropped": "{count, plural, one {Eén afbeelding kon niet worden geladen en is weggelaten.} other {# afbeeldingen konden niet worden geladen en zijn weggelaten.}}",
+    "too_large_to_sync": "Dit sjabloon is groter dan de 8 KB die de server per sjabloon bewaart en blijft daarom alleen in deze browser."
   },
   "free_busy_share": {
     "button": "Mijn vrij/bezet delen met {group}",
@@ -7466,6 +7516,12 @@
     "message_list": "Berichtenlijst",
     "reading_pane": "Leesvenster",
     "name_unread": "{name}, {count} ongelezen",
+    "name_count": "{name}, {count}",
+    "app_signed_out": "Afgemeld bij {name}",
+    "app_offline": "Geen verbinding met {name}",
+    "app_unknown": "Aantal van {name} onbekend",
+    "app_silent": "Geen antwoord van {name}",
+    "app_sign_in": "Aanmelden in een nieuw tabblad",
     "expand_folder": "{name} uitvouwen",
     "collapse_folder": "{name} samenvouwen",
     "resize_sidebar": "Formaat van zijbalk wijzigen",
@@ -7529,6 +7585,7 @@
     "close": "Sluiten",
     "unread": "Ongelezen",
     "unread_count": "{count} ongelezen",
+    "dismiss": "Verbergen",
     "level_error": "Fout",
     "level_warning": "Waarschuwing"
   },
@@ -8064,7 +8121,11 @@
       "use_label": "Handtekening",
       "own": "Eigen handtekening",
       "same_as": "Dezelfde als {address}",
-      "shared_note": "Gebruikt de handtekening van {address}. Bewerk die daar."
+      "shared_note": "Gebruikt de handtekening van {address}. Bewerk die daar.",
+      "edit": "Bewerken",
+      "done": "Klaar",
+      "filter": "Adressen filteren",
+      "empty": "Geen handtekening"
     },
     "search": {
       "addresses": "identiteit identiteiten alias afzender afzenderadres van-adres identity sender",
@@ -8720,5 +8781,242 @@
   "admin_access": {
     "label": "Superusers van deze server mogen het beheerdashboard openen",
     "help": "Superusers van deze server melden zich aan bij het beheerdashboard zonder het beheerderswachtwoord, net als die van de hoofd-JMAP-server. Zet dit alleen aan voor een server die je zelf beheert."
+  },
+  "admin": {
+    "nav": {
+      "groups": {
+        "organisation": "Gebruikers",
+        "extensions": "Add-ons",
+        "system": "Systeem"
+      },
+      "labels": {
+        "dashboard": "Overzicht",
+        "settings": "Server",
+        "auth": "Authenticatie",
+        "branding": "Huisstijl",
+        "policy": "Functies en instellingen",
+        "organisation": "Domeinen en groepen",
+        "org-signatures": "Handtekeningen",
+        "org-templates": "Sjablonen",
+        "org-security": "Beveiliging",
+        "org-sharing": "Delen",
+        "org-labels": "Classificatie",
+        "org-proofreading": "Proeflezen",
+        "org-team-mailboxes": "Teammailboxen",
+        "org-calendars": "Agenda's",
+        "org-notices": "Mededelingen",
+        "org-devices": "Apparaten",
+        "plugins": "Plug-ins",
+        "themes": "Thema's",
+        "marketplace": "Marktplaats",
+        "version": "Updates",
+        "telemetry": "Gebruiksstatistieken",
+        "monitoring": "Monitoring",
+        "logs": "Auditlog"
+      },
+      "descriptions": {
+        "dashboard": "Wat deze Bulwark draait en wat aandacht nodig heeft",
+        "settings": "Hoe deze Bulwark verbinding maakt en wat de aanmeldpagina biedt",
+        "auth": "OAuth, eenmalige aanmelding, beheerderstoegang en sessiebeveiliging",
+        "branding": "Logo's, kleuren en bedrijfsgegevens, indien nodig per domein",
+        "policy": "Welke functies gebruikers krijgen, welke instellingen ze mogen wijzigen en waarmee ze beginnen, voor iedereen of voor één domein of groep",
+        "organisation": "Geef domeinen of groepen eigen instellingen, bekijk wat voor een gebruiker geldt en bewaar het beleid in één bestand",
+        "org-signatures": "De handtekening en de juridische disclaimer die elk bericht meekrijgt",
+        "org-templates": "Sjablonen die elke gebruiker kan kiezen, en wat gebruikers zelf mogen bewaren",
+        "org-security": "Waarschuwingen bij mail van en naar buiten de organisatie, phishingmeldingen, afmeldtijden en verbindingen naar buiten",
+        "org-sharing": "Labels in gedeelde mailboxen, gedelegeerden en het herstellen van verwijderde items",
+        "org-labels": "Labels zoals Intern of Vertrouwelijk die gebruikers bij het schrijven kiezen en die met het bericht meekomen",
+        "org-proofreading": "Spelling- en grammaticacontrole tijdens het schrijven: verplicht, uit of naar keuze",
+        "org-team-mailboxes": "Notities en toewijzing in mailboxen die een groep deelt",
+        "org-calendars": "Bedrijfsagenda's die elke gebruiker ziet, vrij/bezet delen en afwezigheid in de agenda",
+        "org-notices": "Een mededeling in alle apps, en hoe lang Prullenbak en Spam mail bewaren",
+        "org-devices": "Wat gebruikers op hun apparaten mogen opslaan, afdrukken of bewaren",
+        "plugins": "Plug-ins die voor alle gebruikers zijn geïnstalleerd, en wat gebruikers zelf mogen installeren",
+        "themes": "Thema's die voor alle gebruikers zijn geïnstalleerd, standaardwaarden en wat gebruikers mogen kiezen",
+        "marketplace": "Plug-ins en thema's uit de add-onmap",
+        "version": "De draaiende versie en de controle op updates elk uur",
+        "telemetry": "Het anonieme dagelijkse statussignaal, uit tenzij je het aanzet",
+        "monitoring": "Foutrapporten, metrics, health checks en tracing voor je eigen tools",
+        "logs": "Wie wat in dit paneel heeft gewijzigd, en wanneer"
+      },
+      "sections": {
+        "settings": {
+          "general": "Algemeen",
+          "login": "Aanmeldpagina",
+          "servers": "JMAP-servers",
+          "wopi": "Documenten bewerken",
+          "bimi": "Merklogo's",
+          "sender-check": "Afzendercontrole",
+          "logging": "Logboek",
+          "sync": "Instellingen synchroniseren"
+        },
+        "auth": {
+          "oauth": "OAuth / OpenID Connect",
+          "sso": "Eenmalige aanmelding",
+          "admin-access": "Beheerderstoegang",
+          "session": "Sessie en beveiliging"
+        },
+        "branding": {
+          "scope": "Bereik",
+          "images": "Afbeeldingen en logo's",
+          "fonts": "Lettertypen",
+          "pwa": "Progressive Web App",
+          "company": "Bedrijfsgegevens"
+        },
+        "policy": {
+          "features": "Functies",
+          "push-relays": "Push-relays",
+          "recipient-directory": "Ontvangersmap",
+          "sidebar-apps": "Standaardapps in de zijbalk",
+          "restrictions": "Vergrendelde instellingen"
+        },
+        "organisation": {
+          "scopes": "Domeinen en groepen",
+          "effective": "Geldend beleid",
+          "policy-file": "Beleidsbestand"
+        },
+        "org-signatures": {
+          "signature": "Handtekening",
+          "details": "Gebruikersgegevens",
+          "disclaimer": "Disclaimer"
+        },
+        "org-templates": {
+          "library": "Sjablonen van de organisatie",
+          "user-templates": "Persoonlijke en teamsjablonen",
+          "vacation-templates": "Afwezigheidsberichten"
+        },
+        "org-security": {
+          "external": "Externe mail",
+          "phishing": "Phishingmeldingen",
+          "sessions": "Sessies",
+          "third-party": "Verkeer naar derden"
+        },
+        "org-sharing": {
+          "shared-tags": "Gedeelde labels",
+          "delegates": "Gedelegeerden",
+          "recovery": "Verwijderde items herstellen"
+        },
+        "org-labels": {
+          "labels": "Classificatielabels"
+        },
+        "org-proofreading": {
+          "proofreading": "Proeflezen"
+        },
+        "org-team-mailboxes": {
+          "team-mailboxes": "Teammailboxen"
+        },
+        "org-calendars": {
+          "company-calendars": "Bedrijfsagenda's",
+          "free-busy": "Vrij/bezet delen",
+          "out-of-office": "Afwezigheid"
+        },
+        "org-notices": {
+          "announcement": "Mededeling",
+          "retention": "Prullenbak en Spam"
+        },
+        "org-devices": {
+          "devices": "Downloads, afdrukken en meldingen",
+          "offline": "Offlinemodus",
+          "registered": "Geregistreerde apparaten"
+        },
+        "plugins": {
+          "policy": "Plug-ins voor gebruikers",
+          "approvals": "Goedkeuringsverzoeken",
+          "installed": "Geïnstalleerde plug-ins"
+        },
+        "themes": {
+          "installed": "Geïnstalleerde thema's",
+          "policy": "Themabeleid",
+          "offered": "Aangeboden aan gebruikers"
+        },
+        "version": {
+          "status": "Status",
+          "schedule": "Planning",
+          "source": "Bron"
+        },
+        "telemetry": {
+          "status": "Status",
+          "accounts": "Accountactiviteit",
+          "endpoint": "Endpoint",
+          "payload": "Voorbeeld van de gegevens"
+        },
+        "monitoring": {
+          "errors": "Foutrapportage",
+          "errors-today": "Fouten vandaag",
+          "metrics": "Metrics",
+          "health": "Health checks",
+          "tracing": "Tracing"
+        }
+      }
+    },
+    "shell": {
+      "change_password": "Wachtwoord wijzigen",
+      "sign_out": "Afmelden bij beheer",
+      "no_results": "Geen resultaten",
+      "read_only_title": "De configuratie is alleen-lezen",
+      "read_only_body": "ADMIN_CONFIG_READONLY is ingesteld, dus je kunt de instellingen hier bekijken maar geen wijzigingen opslaan. Wijzig ze in plaats daarvan in de gekoppelde configuratiebestanden of in de omgeving.",
+      "pending_approvals": "{count, plural, one {# plug-in wacht op goedkeuring} other {# plug-ins wachten op goedkeuring}}",
+      "loading_panel": "Beheerpaneel laden…",
+      "auth_failed": "Authenticatie voor beheer mislukt"
+    },
+    "common": {
+      "revert": "Standaardwaarde herstellen",
+      "source_env": "Ingesteld in de omgeving",
+      "source_admin": "Ingesteld in dit paneel",
+      "on": "Aan",
+      "off": "Uit",
+      "unsaved_changes": "Niet-opgeslagen wijzigingen",
+      "discard": "Verwerpen",
+      "save_changes": "Wijzigingen opslaan"
+    },
+    "dashboard": {
+      "warning_session_secret": "SESSION_SECRET is niet ingesteld of gebruikt een standaardwaarde. Sessies zijn onveilig.",
+      "warning_admin_password": "ADMIN_PASSWORD staat nog in de omgevingsvariabelen. Verwijder het nu de hash veilig is opgeslagen.",
+      "accounts": "Accounts",
+      "active_this_week": "{count} actief deze week",
+      "plugins": "Plug-ins",
+      "awaiting_approval": "{count} wachten op goedkeuring",
+      "themes": "Thema's",
+      "version": "Versie",
+      "up_to_date": "Up-to-date",
+      "update_available": "v{version} beschikbaar",
+      "server": "Server",
+      "application": "Applicatie",
+      "storage": "Opslag",
+      "storage_local": "Lokale bestanden op deze server",
+      "storage_unreachable": "Gedeelde opslag, opslag onbereikbaar",
+      "storage_shared": "{count, plural, one {Gedeelde opslag, # instantie heeft zich in de laatste minuut gemeld} other {Gedeelde opslag, # instanties hebben zich in de laatste minuut gemeld}}",
+      "jmap_server": "JMAP-server",
+      "last_login": "Laatste beheerdersaanmelding",
+      "never": "Nooit",
+      "settings_sync": "Instellingen synchroniseren",
+      "settings_sync_description": "Gebruikersinstellingen synchroniseren tussen apparaten",
+      "oauth": "OAuth",
+      "oauth_description": "OAuth-authenticatieprovider",
+      "stalwart": "Stalwart-integratie",
+      "stalwart_description": "Functies van de Stalwart-mailserver",
+      "recent_activity": "Recente activiteit",
+      "no_activity": "Nog geen activiteit vastgelegd",
+      "all_entries": "Alle items"
+    },
+    "org": {
+      "applies_to": "Geldt voor",
+      "everyone": "Iedereen",
+      "manage_scopes": "Domeinen en groepen beheren",
+      "scope_note": "Wijzigingen hier gelden alleen voor {scope}. Instellingen die dit bereik niet wijzigt, komen van Iedereen.",
+      "matches_nobody": "geldt nog voor niemand",
+      "everyone_value": "Iedereen:",
+      "inherited_value": "Van Iedereen:",
+      "use_everyone": "Waarde van Iedereen gebruiken",
+      "lock": "Vergrendelen",
+      "hide": "Verbergen",
+      "restriction_hidden": "verborgen",
+      "restriction_locked": "vergrendeld",
+      "restriction_limited": "beperkt tot {values}",
+      "restriction_free": "gebruikers kiezen",
+      "loading": "Laden",
+      "save": "Opslaan",
+      "save_note": "Gebruikers krijgen de wijziging binnen 15 minuten"
+    }
   }
 }

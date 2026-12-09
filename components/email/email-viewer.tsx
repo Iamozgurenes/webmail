@@ -7,11 +7,11 @@ import { attachmentDownloadFilename, attachmentsBundleFilename, DEFAULT_ATTACHME
 import { HELD_LINK_CSS, holdFrameLinks, releaseFrameLinks } from "@/lib/email-frame-links";
 import { gateMessageLink } from "@/lib/link-gate-holder";
 import { TRANSPARENT_BLOCKED_PIXEL, applyNewTabToAnchor, emailIframeCsp, isExternalResourceUrl, isOpenableLinkHref, plainTextToSafeHtml, sanitizeEmailBodyForIframe, sanitizePlainTextRenderedHtml } from "@/lib/email-sanitization";
-import { getRenderableHtmlBody } from "@/lib/email-body-selection";
+import { getPlainTextBody, getRenderableHtmlBody } from "@/lib/email-body-selection";
 import { mailLanguage } from "@/lib/mail-language";
 import { htmlToReadableText } from "@/lib/html-to-readable-text";
 import { pauseAnimatedImages } from "@/lib/animated-images";
-import { applyMailTextSize, mailFitOptions } from "@/lib/mail-reading";
+import { applyMailTextSize, mailFitOptions, plainReadingMeasure } from "@/lib/mail-reading";
 import { useMailReading } from "@/hooks/use-mail-reading";
 import { useReadAloud } from "@/hooks/use-read-aloud";
 import { useRemoteContentProxyBase } from "@/hooks/use-remote-content-proxy";
@@ -24,12 +24,14 @@ import { ConversationMessageMenu, useConversationMessageSource } from "./convers
 import { CONVERSATION_MESSAGE_ATTR, conversationPrintSource, focusedConversationMessageId, printConversationMessage, printLabels } from "./conversation-print";
 import { buildMessagePrintFields } from "./message-print-fields";
 import { printMessageInWindow } from "./message-print-window";
+import { prepareConversationPrint } from "./print-conversation";
+import { canPrint } from "@/lib/device-policy";
 import { useInvitationPrint } from "@/lib/print/invitation-print";
 import { usePrintListener, usePrinting } from "@/components/print/print-root";
 import { ReadingMask } from "./reading-mask";
 import { collectReferencedCids, isEmbeddedInBody, isReportPart, normalizeCid, rewriteCidReferences } from "@/lib/attachment-visibility";
 import { getAttachmentDisplayName } from "@/lib/attachment-name";
-import { collapsePlainTextQuotes, setupQuoteCollapse } from "@/lib/quote-collapse";
+import { collapsePlainTextQuotes, groupNativeReplyQuote, setupQuoteCollapse } from "@/lib/quote-collapse";
 import { measureEmailFrameHeight } from "@/lib/email-frame-height";
 import { createFrameSizer } from "@/lib/email-frame-sizer";
 import { forwardFrameKeys } from "@/lib/email-frame-keys";
@@ -53,7 +55,7 @@ import { useQuickReplyRestoreStore } from "@/stores/quick-reply-restore-store";
 import { PhishingMarkBanner } from "./phishing-mark-banner";
 import { turnOffLinks } from "@/lib/phishing-links";
 import { usePhishingMarked } from "@/hooks/use-phishing-report";
-import { useCopyToAccount, useEmailExport, usePrintRequestStore } from "@/hooks/use-message-file-actions";
+import { openEmailPrintWindow, useCopyToAccount, useEmailExport, usePrintRequestStore } from "@/hooks/use-message-file-actions";
 import { useBottomControls } from "@/hooks/use-bottom-controls";
 import { useComposingSurface } from "@/hooks/use-composing-surface";
 import { ReaderSelectionMenu, useReaderSelectionMenu, watchBodySelection, watchElementSelection } from "./reader-selection-menu";
@@ -62,7 +64,8 @@ import { PluginPanelToggle, panelLabelOf, panelShortcutOf } from "@/components/p
 import type { ComposerMetadata } from "@/lib/plugin-sandbox/composer-registry";
 import { QuickReplyPluginActions } from "./quick-reply-plugin-actions";
 import { quickReplyEnvelope, quickReplyRecipients } from "@/lib/outgoing/quick-reply-envelope";
-import { cn, formatDate, formatDateTime, formatRelativeAgo, cleanPreview, generateUUID } from "@/lib/utils";
+import { cn, formatDate, formatDateTime, formatRelativeAgo, generateUUID } from "@/lib/utils";
+import { cleanMailListPreview } from "@/lib/mail-list-preview";
 import { getEffectiveTimeZone, getWallClock } from "@/lib/timezone";
 import { planToHide, toolbarHideOrder } from "@/lib/toolbar-overflow";
 import { formatScheduledSendAt } from "@/lib/scheduled-send-label";
@@ -210,6 +213,7 @@ import { ResizeHandle } from "@/components/layout/resize-handle";
 import { emailHooks, renderHooks } from "@/lib/plugin-hooks";
 import { emitThreadExpand } from "@/lib/plugin-thread-expand";
 import { gateLinkClick, linkCheckActive, linkText, resolveExternalLink } from "@/lib/plugin-hook-result";
+import { gateAppLinkClick, isPlainLinkClick, openCheckedLink } from "@/lib/sidebar-app-links";
 import type { AttachmentInfo, AttachmentPreview } from "@/lib/plugin-types";
 import { useAttachmentDrag, isDragOutSupported, type AttachmentDragSource } from "@/hooks/use-attachment-drag";
 import type { IJMAPClient } from "@/lib/jmap/client-interface";
@@ -929,7 +933,7 @@ function MvConversationCard({ email, onOpen, timeFormat, compact, shortDates }: 
           )}
           <ConversationDate date={emailListDate(email)} timeFormat={timeFormat} variant={compact ? 'list' : shortDates ? 'short' : 'mv'} />
         </span>
-        <span className="block text-sm text-muted-foreground truncate">{cleanPreview(email.preview)}</span>
+        <span className="block text-sm text-muted-foreground truncate">{cleanMailListPreview(email.preview)}</span>
       </span>
     </button>
   );
@@ -1640,6 +1644,8 @@ export function EmailViewer({
   const calendarInvitationParsingEnabled = useSettingsStore((state) => state.calendarInvitationParsingEnabled);
   const readReceiptResponse = useSettingsStore((state) => state.readReceiptResponse);
   const hideInlineImageAttachments = useSettingsStore((state) => state.hideInlineImageAttachments);
+  // "Always collapse quoted text" (Settings > Reading).
+  const alwaysCollapseQuotes = useSettingsStore((state) => state.alwaysCollapseQuotes);
   const attachmentImagePreviewsEnabled = useSettingsStore((state) => state.attachmentImagePreviewsEnabled);
   const showVerificationCodes = useSettingsStore((state) => state.showVerificationCodes);
   // The one-time code of a sign-in mail, read from the body as shown here, so
@@ -1820,7 +1826,7 @@ export function EmailViewer({
       // Called by the conversation run while it renders, after `readingCard` is set.
       onCard={readingCard}
       currentUserEmail={currentUserEmail}
-      onViewContact={handleViewContactSidebar}
+      onViewContact={viewContact}
     />
   );
   // Mountain View's toolbars are icon-only, on the phone as on the desktop.
@@ -2599,6 +2605,10 @@ export function EmailViewer({
     }
     setContactSidebarEmail(recipientEmail);
   };
+  // Contacts turned off by the admin: no contact card, no "Add to contacts",
+  // and no trip to the contacts page from a name or the sender's picture.
+  const contactsEnabled = usePolicyStore((s) => s.isFeatureEnabled('contactsEnabled'));
+  const viewContact = contactsEnabled ? handleViewContactSidebar : undefined;
 
   const sidebarContact = contactSidebarEmail
     ? contacts.find((c) => {
@@ -3238,7 +3248,7 @@ export function EmailViewer({
         // Sanitize (no dark mode color transforms - emails render true-to-life
         // in the iframe) and enforce the external-content policy.
         const { html: cleanHtml, blockedExternalContent } =
-          sanitizeEmailBodyForIframe(htmlContent, shouldBlockExternal, remoteProxyBase);
+          sanitizeEmailBodyForIframe(groupNativeReplyQuote(htmlContent), shouldBlockExternal, remoteProxyBase);
 
         return {
           html: cleanHtml,
@@ -3265,7 +3275,7 @@ export function EmailViewer({
           html: collapsePlainTextQuotes(plainTextToSafeHtml(textContent), {
             show: t('show_quoted_text'),
             hide: t('hide_quoted_text'),
-          }),
+          }, { always: alwaysCollapseQuotes }),
           isHtml: false,
           hasStyleTag: false,
           externalBlocked: false,
@@ -3300,7 +3310,7 @@ export function EmailViewer({
     // "Load images" / "Trust sender" buttons (both flip allowExternalContent)
     // intentionally trigger a fresh srcDoc - `shouldBlockExternal` carries that
     // change in, and re-reads the trust selectors on the way.
-  }, [email, shouldBlockExternal, remoteProxyBase, cidBlobUrls, t]);
+  }, [email, shouldBlockExternal, remoteProxyBase, cidBlobUrls, t, alwaysCollapseQuotes]);
 
   // Override email content with S/MIME decrypted content when available
   const decodedEmailContent = useMemo(() => {
@@ -3308,14 +3318,14 @@ export function EmailViewer({
       collapsePlainTextQuotes(plainTextToSafeHtml(text), {
         show: t('show_quoted_text'),
         hide: t('hide_quoted_text'),
-      });
+      }, { always: alwaysCollapseQuotes });
     // Bodies that bypass `emailContent` (plugin-decrypted, TNEF, unwrapped
     // message/rfc822) are still email content the user never asked to trust, so
     // they get the same external-resource treatment - blocking walk, blocked
     // banner, and the strict iframe CSP via `externalBlocked` (#797).
     const renderHtml = (html: string) => {
       const { html: cleanHtml, blockedExternalContent } =
-        sanitizeEmailBodyForIframe(html, shouldBlockExternal, remoteProxyBase);
+        sanitizeEmailBodyForIframe(groupNativeReplyQuote(html), shouldBlockExternal, remoteProxyBase);
       return {
         html: cleanHtml,
         isHtml: true,
@@ -3345,7 +3355,7 @@ export function EmailViewer({
       return { html: plainToHtml(embeddedEmailText), isHtml: false, hasStyleTag: false, externalBlocked: false };
     }
     return emailContent;
-  }, [cidBlobUrls, emailContent, shouldBlockExternal, remoteProxyBase, pluginRenderedHtml, pluginRenderedText, tnefHtml, tnefText, embeddedEmailHtml, embeddedEmailText, t]);
+  }, [cidBlobUrls, emailContent, shouldBlockExternal, remoteProxyBase, pluginRenderedHtml, pluginRenderedText, tnefHtml, tnefText, embeddedEmailHtml, embeddedEmailText, t, alwaysCollapseQuotes]);
   // The sanitizer held back external content of the body shown (the banner).
   const hasBlockedContent = decodedEmailContent.blockedContent === true;
 
@@ -3355,24 +3365,18 @@ export function EmailViewer({
   const hasHtmlBody = decodedEmailContent.isHtml;
   // The decoded body as plain text: the text part, else the HTML converted.
   const readableText = useCallback(() => {
-    let text: string | null = null;
-    if (decodedEmailContent === emailContent && email) {
-      const textPart = email.textBody?.[0];
-      if (textPart?.partId && textPart.partId !== email.htmlBody?.[0]?.partId && (textPart.type || 'text/plain').toLowerCase() === 'text/plain') {
-        text = email.bodyValues?.[textPart.partId]?.value ?? null;
-      }
-    }
+    const text = decodedEmailContent === emailContent && email ? getPlainTextBody(email, true) : null;
     return text?.trim() ? text : htmlToReadableText(decodedEmailContent.html);
   }, [decodedEmailContent, emailContent, email]);
   const effectiveEmailContent = useMemo(() => {
     const shown = !plainView || !decodedEmailContent.isHtml ? decodedEmailContent : {
-      html: collapsePlainTextQuotes(plainTextToSafeHtml(readableText()), { show: t('show_quoted_text'), hide: t('hide_quoted_text') }),
+      html: collapsePlainTextQuotes(plainTextToSafeHtml(readableText()), { show: t('show_quoted_text'), hide: t('hide_quoted_text') }, { always: alwaysCollapseQuotes }),
       isHtml: false,
       hasStyleTag: false,
       externalBlocked: false,
     };
     return phishingMarked ? { ...shown, html: turnOffLinks(shown.html, { title: tPhishing('link_off'), note: tPhishing('link_off_note') }) } : shown;
-  }, [plainView, decodedEmailContent, readableText, t, phishingMarked, tPhishing]);
+  }, [plainView, decodedEmailContent, readableText, t, phishingMarked, tPhishing, alwaysCollapseQuotes]);
   // Reader view: the message full screen in the app's own look.
   const [readerViewOpen, setReaderViewOpen] = useQuietState(false);
   // Reading mask: dims the body except a band that follows pointer and caret.
@@ -3739,7 +3743,7 @@ export function EmailViewer({
   const reading = useMailReading({ wide: !isMobile });
   const readingRef = useRef(reading);
   readingRef.current = reading;
-  fitBodyToWidthRef.current = mailFitOptions(isMobile, reading.fitWidth);
+  fitBodyToWidthRef.current = { ...mailFitOptions(isMobile, reading.fitWidth), readingMeasure: reading.comfortableWidth };
   const [emailViewDarkOverride, setEmailViewDarkOverride] = useQuietState<boolean | null>(null);
   const isDark = emailViewDarkOverride !== null
     ? emailViewDarkOverride
@@ -3910,7 +3914,27 @@ export function EmailViewer({
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
   }, [replyComposerOpen, email?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- once per reply opened
 
-  const showReplyDraft = !!email && !!replyDraft && !mvReplyRow && !replyComposerOpen && !isDraft && !isScheduled;
+  // Mountain View on a computer shows it above Reply, until it opens in place (#1937).
+  const showReplyDraft = !!email && !!replyDraft && !mvMobileViewer && !replyComposerOpen && !(mvViewer && mvInlineComposer) && !isDraft && !isScheduled;
+  const replyDraftCard = replyDraft && (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
+      <span className="inline-flex items-center gap-1.5 text-sm font-medium text-destructive shrink-0">
+        <File className="w-4 h-4" />
+        {tList('draft')}
+      </span>
+      <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{replyDraft.preview}</span>
+      <span className="flex shrink-0 gap-2">
+        <Button variant="outline" size="sm" className="gap-1.5" onClick={replyDraft.onEdit} data-testid="reply-draft-edit">
+          <Pencil className="w-4 h-4" />
+          {t('edit_draft')}
+        </Button>
+        <Button variant="ghost" size="sm" className="gap-1.5" onClick={replyDraft.onDiscard} data-testid="reply-draft-discard">
+          <Trash2 className="w-4 h-4" />
+          {tComposer('discard')}
+        </Button>
+      </span>
+    </div>
+  );
   const showQuickReply = !!email && quickReplyEnabled && !mvReplyRow && !replyComposerOpen && !showReplyDraft && !isDraft && !isScheduled && !isBodyLoading && !isInJunkFolder
     && (!effectiveEmailContent.isHtml || iframeReady);
   // The plain-text body, where reader-above-quote mounts between text and quote.
@@ -4024,7 +4048,7 @@ export function EmailViewer({
         setupQuoteCollapse(doc, {
           show: t('show_quoted_text'),
           hide: t('hide_quoted_text'),
-        }, () => applyHeight(true));
+        }, () => applyHeight(true), { always: useSettingsStore.getState().alwaysCollapseQuotes });
 
         // Text size and minimum size (Settings > Accessibility), before the
         // height wiring so the first measurement is already at the new size.
@@ -4049,6 +4073,7 @@ export function EmailViewer({
           applyEmailDarkMode(doc, {
             remoteContentAllowed: !effectiveEmailContent.externalBlocked,
             canvas: readSurfaceColor(iframe, EMAIL_DARK_CANVAS),
+            ownDarkStyles: emailHasNativeDarkMode,
           });
         }
 
@@ -4191,9 +4216,12 @@ export function EmailViewer({
           };
           // A plugin returns false to stop the link or { href } to send it
           // somewhere else (a web address only).
+          const plain = isPlainLinkClick(ev);
           const target = await resolveExternalLink(ctx);
-          if (!target) return;
-          window.open(target, '_blank', 'noopener,noreferrer');
+          // A link to an admin inline app (a chat's permalink) opens that app
+          // in its pane, as its rail button does, at that address; with a
+          // modifier key, a new tab as before.
+          if (target) openCheckedLink(target, plain);
         };
         doc.addEventListener('click', onLinkClick, true);
         doc.addEventListener('auxclick', onLinkClick, true);
@@ -4216,7 +4244,7 @@ export function EmailViewer({
     } catch {
       // Cross-origin restrictions - iframe will still display content
     }
-  }, [recolorDark, effectiveEmailContent.externalBlocked, email?.id, t, openCidPartLink, onBodySelection, selectionMenu.openRef, setBodyMention]);
+  }, [recolorDark, emailHasNativeDarkMode, effectiveEmailContent.externalBlocked, email?.id, t, openCidPartLink, onBodySelection, selectionMenu.openRef, setBodyMention]);
 
   // Wire up the iframe as soon as its sandboxed document has parsed, rather than
   // waiting for the iframe 'load' event. 'load' also waits on every subresource,
@@ -4248,20 +4276,17 @@ export function EmailViewer({
 
   // What a printout of the message shows, for the Print action's window and
   // for the page's print copy (Ctrl+P). Text fields are unescaped.
-  const messagePrintFields = (): MessagePrintFields | null => {
-    if (!email) return null;
-    return buildMessagePrintFields({
-      email,
-      html: effectiveEmailContent.html,
-      isHtml: effectiveEmailContent.isHtml,
-      attachments: effectiveAttachments,
-      invitation: invitationPrint,
-      timeFormat,
-      noSubject: t('no_subject'),
-      unknownSender: t('unknown_sender'),
-    });
-  };
+  const printFieldOptions = () => ({ timeFormat, noSubject: t('no_subject'), unknownSender: t('unknown_sender') });
+  const messagePrintFields = (email: Email): MessagePrintFields => buildMessagePrintFields({
+    email,
+    html: effectiveEmailContent.html,
+    isHtml: effectiveEmailContent.isHtml,
+    attachments: effectiveAttachments,
+    invitation: invitationPrint,
+    ...printFieldOptions(),
+  });
 
+  const printOptions = { externalBlocked: effectiveEmailContent.externalBlocked, remoteProxyBase, watermark };
   // Print only the email content in a new window. A print asked for from
   // the list's row menu brings its own window, opened in that click.
   const handlePrint = (openedWindow?: Window) => {
@@ -4270,15 +4295,75 @@ export function EmailViewer({
       openedWindow?.close();
       return;
     }
-    const fields = messagePrintFields();
-    if (!fields) return;
-    printMessageInWindow(fields, {
-      externalBlocked: effectiveEmailContent.externalBlocked,
-      remoteProxyBase,
-      watermark,
+    printMessageInWindow(messagePrintFields(email), {
+      ...printOptions,
       openedWindow,
       labels: printLabels(t),
     });
+  };
+
+  const conversationToPrint = mvViewer && mvOpenIndex >= 0 && mvConversation && mvConversation.length > 1
+    ? mvConversation : null;
+  const [preparingConversationPrint, setPreparingConversationPrint] = useQuietState(false);
+  const conversationPrintWindow = useRef<Window | null>(null);
+  // The print document has one CSP. A message's one-off allowance can't
+  // enable remote content for the rest of the conversation.
+  const conversationPrintPolicy = useRef(printOptions);
+  conversationPrintPolicy.current = {
+    ...printOptions,
+    externalBlocked: printOptions.externalBlocked || externalContentPolicy !== 'allow',
+  };
+  const printEmailKey = email ? emailKeyFor(email) : null;
+  useEffect(() => {
+    setPreparingConversationPrint(false);
+    return () => {
+      conversationPrintWindow.current?.close();
+      conversationPrintWindow.current = null;
+    };
+  }, [printEmailKey, messageSource?.client, messageSource?.accountId, setPreparingConversationPrint]);
+
+  const handlePrintSubject = async () => {
+    if (mvConversationPending || isLoading) return;
+    if (!conversationToPrint) return handlePrint();
+    if (!email || devices.noPrint || conversationPrintWindow.current) return;
+    const subject = messageSource?.clientAccountId ?? email;
+    const win = openEmailPrintWindow(subject);
+    if (!win) return;
+    conversationPrintWindow.current = win;
+    setPreparingConversationPrint(true);
+    try {
+      const fields = messagePrintFields(email);
+      const { externalBlocked, remoteProxyBase } = conversationPrintPolicy.current;
+      const messages = await prepareConversationPrint({
+        messages: conversationToPrint, openMessage: email, openFields: fields, source: messageSource,
+        externalBlocked, remoteProxyBase, plainView, hideInlineImages: hideInlineImageAttachments,
+        ...printFieldOptions(),
+        linksOffText: { title: tPhishing('link_off'), note: tPhishing('link_off_note') },
+      });
+      if (conversationPrintWindow.current !== win || win.closed) return;
+      if (!canPrint(subject)) {
+        win.close();
+        return;
+      }
+      const latestPolicy = conversationPrintPolicy.current;
+      printMessageInWindow(messages, {
+        ...latestPolicy,
+        externalBlocked: externalBlocked || latestPolicy.externalBlocked || remoteProxyBase !== latestPolicy.remoteProxyBase,
+        title: fields.subject,
+        openedWindow: win,
+        labels: printLabels(t),
+      });
+    } catch {
+      if (conversationPrintWindow.current === win && !win.closed) {
+        win.close();
+        toast.error(tNotifications('error_loading'));
+      }
+    } finally {
+      if (conversationPrintWindow.current === win) {
+        conversationPrintWindow.current = null;
+        setPreparingConversationPrint(false);
+      }
+    }
   };
 
   // Print from the list's row menu: the window waits for this message's body.
@@ -4314,7 +4399,7 @@ export function EmailViewer({
   const printCopyFields = focusedPrint
     ? (focusedPrint.noPrint ? null : focusedPrint.fields)
     : printShown && !devices.noPrint && !isLoading && !!email?.bodyValues
-      ? messagePrintFields()
+      ? messagePrintFields(email)
       : null;
 
   // Detect List-Unsubscribe header for newsletter banners
@@ -5501,12 +5586,13 @@ export function EmailViewer({
                 {!devices.noPrint && (
                 <button
                   type="button"
-                  onClick={() => handlePrint()}
-                  className="grid place-items-center w-10 h-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                  title={t('print')}
-                  aria-label={t('print')}
+                  onClick={() => void handlePrintSubject()}
+                  disabled={isLoading || mvConversationPending || preparingConversationPrint}
+                  className="grid place-items-center w-10 h-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
+                  title={t(conversationToPrint ? 'print_all' : 'print')}
+                  aria-label={t(conversationToPrint ? 'print_all' : 'print')}
                 >
-                  <Printer className="w-5 h-5" />
+                  {preparingConversationPrint ? <Loader2 className="w-5 h-5 animate-spin" /> : <Printer className="w-5 h-5" />}
                 </button>
                 )}
                 {onOpenInWindow && (
@@ -5571,7 +5657,7 @@ export function EmailViewer({
         // Mountain View indents the bodies under the sender's name (60px for
         // the open message, 80px for the others); the card makes room for it
         // so their lines still hold about 80 characters.
-        style={readingCard ? { '--reading-card-width': mvViewer ? `calc(${reading.cardWidth} + 4rem)` : reading.cardWidth } as CSSProperties : undefined}
+        style={readingCard ? { '--reading-card-width': mvViewer && reading.comfortableWidth ? `calc(${reading.cardWidth} + 4rem)` : reading.cardWidth } as CSSProperties : undefined}
         data-reading-card={readingCard ? "" : undefined}
       >
 
@@ -5620,7 +5706,7 @@ export function EmailViewer({
       >
           <div className="flex items-start" style={{ gap: mvViewer ? '16px' : 'var(--density-item-gap)' }}>
             <button
-              onClick={() => sender?.email && handleViewContactSidebar(null, sender.email)}
+              onClick={() => sender?.email && viewContact?.(null, sender.email)}
               className="cursor-pointer group flex-shrink-0"
               title={shownSenderTitle}
             >
@@ -5651,12 +5737,12 @@ export function EmailViewer({
                           <RecipientPopover
                             name={sender.name}
                             email={sender.email}
-                            onViewContact={handleViewContactSidebar}
+                            onViewContact={viewContact}
                             className="font-semibold text-start block max-w-full truncate"
                           />
                         )}
                         addressNode={inConversation && sender.name
-                          ? <AddressText name={sender.name} email={sender.email} onViewContact={handleViewContactSidebar} />
+                          ? <AddressText name={sender.name} email={sender.email} onViewContact={viewContact} />
                           : undefined}
                         badge={<BrandVerifiedBadge domain={brandDomain} />}
                       />
@@ -5665,7 +5751,7 @@ export function EmailViewer({
                         <RecipientPopover
                           name={sender?.name}
                           email={sender.email}
-                          onViewContact={handleViewContactSidebar}
+                          onViewContact={viewContact}
                           className="font-semibold text-start"
                         />
                         <BrandVerifiedBadge domain={brandDomain} />
@@ -5751,7 +5837,7 @@ export function EmailViewer({
                   </div>
                   {/* Email address under name (on the name's line under Mountain View and in a conversation) */}
                   {!mvViewer && !inConversation && sender?.email && sender?.name && (
-                    <div className="text-sm text-muted-foreground mt-0.5 truncate"><AddressText name={sender.name} email={sender.email} onViewContact={handleViewContactSidebar} /></div>
+                    <div className="text-sm text-muted-foreground mt-0.5 truncate"><AddressText name={sender.name} email={sender.email} onViewContact={viewContact} /></div>
                   )}
                 </div>
               </div>
@@ -5760,7 +5846,7 @@ export function EmailViewer({
               <MessageRecipientsLine
                 email={email}
                 currentUserEmail={currentUserEmail}
-                onViewContact={handleViewContactSidebar}
+                onViewContact={viewContact}
                 expanded={showFullHeaders}
                 onToggle={() => setShowFullHeaders(!showFullHeaders)}
               />
@@ -5776,6 +5862,7 @@ export function EmailViewer({
           className={cn("desk:hidden bg-background border-b border-border px-4", mvOpenIndex >= 0 && "cursor-pointer", mvOpenIndex >= 0 && mvBefore.length > 0 && "border-t")}
           style={{ paddingBlock: 'var(--density-header-py)' }}
           data-mv-open-header-mobile={mvOpenIndex >= 0 ? "" : undefined}
+          data-mobile-sender-header=""
           data-plugin-list-avoid=""
           onClick={mvOpenIndex >= 0 ? (e) => {
             if (ignoreConversationHeaderClick(e.target, e.currentTarget)) return;
@@ -5785,7 +5872,7 @@ export function EmailViewer({
         >
           <div className="flex items-start" style={{ gap: 'var(--density-item-gap)' }}>
             <button
-              onClick={() => sender?.email && handleViewContactSidebar(null, sender.email)}
+              onClick={() => sender?.email && viewContact?.(null, sender.email)}
               className="cursor-pointer group flex-shrink-0"
               title={shownSenderTitle}
             >
@@ -5799,25 +5886,90 @@ export function EmailViewer({
               />
             </button>
             <div className="flex-1 min-w-0">
-              {/* Row 1: Sender name + badges */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {sender?.email ? (
-                  <RecipientPopover
-                    name={sender?.name}
-                    email={sender.email}
-                    onViewContact={handleViewContactSidebar}
-                    className="text-sm font-semibold text-start"
-                  />
-                ) : (
-                  <span className="text-sm font-semibold text-foreground">{t('unknown_sender')}</span>
+              {/* Row 1: Sender name + badges, the date at the end. The date
+                  sits inside this column so the recipient lines below get
+                  the full width. */}
+              <div className="flex items-start gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
+                  {sender?.email ? (
+                    <RecipientPopover
+                      name={sender?.name}
+                      email={sender.email}
+                      onViewContact={viewContact}
+                      className="text-sm font-semibold text-start"
+                    />
+                  ) : (
+                    <span className="text-sm font-semibold text-foreground">{t('unknown_sender')}</span>
+                  )}
+                  <BrandVerifiedBadge domain={brandDomain} />
+                  <ExternalSenderChip from={email.from} accountId={email.sourceClientAccountId} />
+                  <ReceivedLabelChip email={email} />
+                  <ImportanceChip email={email} />
+                  <EmailIdentityBadge email={email} identities={identities} />
+                </div>
+                {/* The time today, the weekday this week, the date before:
+                    short enough to share the top row with the name. The
+                    full date is on hover. From sm up the subject row
+                    shows the date. */}
+                <time
+                  dateTime={emailListDate(email)}
+                  title={formatDateTime(emailListDate(email), timeFormat, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', second: '2-digit', timeZoneName: 'short' })}
+                  className="sm:hidden flex-shrink-0 text-xs text-muted-foreground whitespace-nowrap"
+                  data-mobile-sender-date=""
+                >
+                  {formatDate(emailListDate(email))}
+                </time>
+                {/* Mountain View phone: reply from the top of the message,
+                    not only from the row under a long body (#1475). It
+                    shares the name row, so the recipient lines keep the
+                    full width. */}
+                {mvMobileViewer && !isDraft && !isScheduled && (
+                  <span className="flex items-center -my-2 -me-2 flex-shrink-0" data-mv-mobile-sender-actions="">
+                    <button
+                      type="button"
+                      onClick={() => onReply?.()}
+                      className="grid place-items-center w-10 h-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                      title={withShortcut(t('reply'), 'reply')}
+                      aria-label={t('reply')}
+                    >
+                      <Reply className="w-5 h-5" />
+                    </button>
+                    {onReplyAll && (
+                      <button
+                        type="button"
+                        onClick={() => onReplyAll?.()}
+                        className="grid place-items-center w-10 h-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                        title={withShortcut(t('reply_all'), 'reply_all')}
+                        aria-label={t('reply_all')}
+                      >
+                        <ReplyAll className="w-5 h-5" />
+                      </button>
+                    )}
+                  </span>
                 )}
-                <BrandVerifiedBadge domain={brandDomain} />
-                <ExternalSenderChip from={email.from} accountId={email.sourceClientAccountId} />
-                <ReceivedLabelChip email={email} />
-                <ImportanceChip email={email} />
-                <EmailIdentityBadge email={email} identities={identities} />
-                {shouldShowUnsubBanner && listHeaders?.listUnsubscribe && (
+              </div>
+              {/* The address under the name, so a familiar name on a stranger's
+                  address stands out; Mountain View keeps it in the details. */}
+              {!mvMobileViewer && sender?.email && sender?.name && (
+                <div className="text-xs text-muted-foreground mt-0.5 truncate" data-mobile-sender-address="">{sender.email}</div>
+              )}
+              {/* To and CC: a line each, never wrapped, with the full list
+                  behind the chevron. */}
+              <MessageRecipientsLine
+                email={email}
+                currentUserEmail={currentUserEmail}
+                onViewContact={viewContact}
+                expanded={showFullHeaders}
+                onToggle={() => setShowFullHeaders(!showFullHeaders)}
+                phone
+                className="mt-1"
+              />
+              {/* The unsubscribe offer sits on its own quiet line, where it
+                  can't push the sender's name or the date around. */}
+              {shouldShowUnsubBanner && listHeaders?.listUnsubscribe && (
+                <div className="mt-1 text-xs text-muted-foreground" data-mobile-unsubscribe="">
                   <UnsubscribeBanner
+                    phone
                     listUnsubscribe={listHeaders.listUnsubscribe}
                     senderEmail={email?.from?.[0]?.email || ''}
                     onSendMailtoUnsubscribe={handleSendMailtoUnsubscribe}
@@ -5828,56 +5980,9 @@ export function EmailViewer({
                       localStorage.setItem('dismissed-unsub-banners', JSON.stringify([...newSet]));
                     }}
                   />
-                )}
-              </div>
-              {/* Email address under name - Mountain View keeps it in the details */}
-              {!mvMobileViewer && sender?.email && sender?.name && (
-                <div className="text-xs text-muted-foreground mt-0.5 truncate">{sender.email}</div>
+                </div>
               )}
-              {/* Row 2: Recipients */}
-              <MessageRecipientsLine
-                email={email}
-                currentUserEmail={currentUserEmail}
-                onViewContact={handleViewContactSidebar}
-                expanded={showFullHeaders}
-                onToggle={() => setShowFullHeaders(!showFullHeaders)}
-                phone
-              />
             </div>
-            {/* Date/time on the right (mobile); the size is in the details */}
-            <div className="sm:hidden flex-shrink-0 text-end ms-2">
-              <span className="text-xs text-muted-foreground whitespace-nowrap">
-                {mvMobileViewer
-                  ? formatDate(emailListDate(email))
-                  : formatDateTime(emailListDate(email), timeFormat, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' })}
-              </span>
-            </div>
-            {/* Mountain View phone: reply from the top of the message, not
-                only from the row under a long body (#1475). */}
-            {mvMobileViewer && !isDraft && !isScheduled && (
-              <span className="flex items-center -my-2 -me-2 flex-shrink-0" data-mv-mobile-sender-actions="">
-                <button
-                  type="button"
-                  onClick={() => onReply?.()}
-                  className="grid place-items-center w-10 h-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                  title={withShortcut(t('reply'), 'reply')}
-                  aria-label={t('reply')}
-                >
-                  <Reply className="w-5 h-5" />
-                </button>
-                {onReplyAll && (
-                  <button
-                    type="button"
-                    onClick={() => onReplyAll?.()}
-                    className="grid place-items-center w-10 h-10 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                    title={withShortcut(t('reply_all'), 'reply_all')}
-                    aria-label={t('reply_all')}
-                  >
-                    <ReplyAll className="w-5 h-5" />
-                  </button>
-                )}
-              </span>
-            )}
           </div>
         </div>
 
@@ -5889,7 +5994,7 @@ export function EmailViewer({
             email={email}
             timeFormat={timeFormat}
             currentUserEmail={currentUserEmail}
-            onViewContact={handleViewContactSidebar}
+            onViewContact={viewContact}
             brandDomain={brandDomain}
             attachments={effectiveAttachments}
             listHeaders={listHeaders}
@@ -6174,13 +6279,13 @@ export function EmailViewer({
                 onContextMenu={(e) => selectionMenu.onElementContextMenu(e, email?.id)}
                 // A plain-text body renders in the page, not the iframe: its
                 // links go through the link check here.
-                onClick={(e) => gateLinkClick(e, { emailId: email?.id })}
+                onClick={(e) => gateAppLinkClick(e, { emailId: email?.id })}
                 onAuxClick={(e) => gateLinkClick(e, { emailId: email?.id })}
                 dangerouslySetInnerHTML={plainBodyHtml}
                 style={{
                   ...(plainTextFont === 'mono' && { fontFamily: 'ui-monospace, "SF Mono", Consolas, monospace' }),
                   fontSize: reading.plainFontSize(14),
-                  ...(reading.comfortableWidth && { maxWidth: '80ch', marginInline: 'auto' }),
+                  ...(reading.comfortableWidth && { maxWidth: plainReadingMeasure(plainTextFont === 'mono'), marginInline: 'auto' }),
                   lineHeight: '1.6',
                   wordBreak: 'break-word',
                   whiteSpace: 'pre-wrap',
@@ -6223,6 +6328,13 @@ export function EmailViewer({
             </div>
           )}
 
+          {/* Mountain View: the reply already started, above Reply (#1937). */}
+          {showReplyDraft && replyDraft && mvViewer && (
+            <div data-testid="reply-draft" className="px-6 lg:ps-[80px] pt-6">
+              {replyDraftCard}
+            </div>
+          )}
+
           {/* Mountain View: Reply / Reply all / Forward as buttons under the message. */}
           {mvReplyRow && !mvAwaitingConversation && !(mvViewer && mvInlineComposer) && !isDraft && !isScheduled && !isBodyLoading && (effectiveEmailContent.isHtml ? iframeReady : true) && (
             <div
@@ -6245,30 +6357,14 @@ export function EmailViewer({
           )}
 
           {/* The reply already started on this message, as Gmail shows it. */}
-          {showReplyDraft && replyDraft && (
-            <div ref={quickReplyBoxRef} data-quick-reply-box="" data-toast-avoid="bottom" data-testid="reply-draft" className="bg-background border-t border-border px-6 mt-auto" style={{ paddingBlock: 'var(--density-header-py)' }}>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-muted/30 px-3 py-2">
-                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-destructive shrink-0">
-                  <File className="w-4 h-4" />
-                  {tList('draft')}
-                </span>
-                <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{replyDraft.preview}</span>
-                <span className="flex shrink-0 gap-2">
-                  <Button variant="outline" size="sm" className="gap-1.5" onClick={replyDraft.onEdit} data-testid="reply-draft-edit">
-                    <Pencil className="w-4 h-4" />
-                    {t('edit_draft')}
-                  </Button>
-                  <Button variant="ghost" size="sm" className="gap-1.5" onClick={replyDraft.onDiscard} data-testid="reply-draft-discard">
-                    <Trash2 className="w-4 h-4" />
-                    {tComposer('discard')}
-                  </Button>
-                </span>
-              </div>
+          {showReplyDraft && replyDraft && !mvViewer && (
+            <div ref={quickReplyBoxRef} data-quick-reply-box="" data-reply-started="" data-toast-avoid="bottom" data-testid="reply-draft" className="bg-background border-t border-border px-6 mt-auto" style={{ paddingBlock: 'var(--density-header-py)' }}>
+              {replyDraftCard}
             </div>
           )}
 
           {/* Quick Reply Section - hidden for drafts and while loading a new email */}
-          {showQuickReply && (<div ref={quickReplyBoxRef} data-quick-reply-box="" data-toast-avoid="bottom" className="bg-background border-t border-border px-6 mt-auto max-sm:scroll-mb-16" style={{ paddingBlock: 'var(--density-header-py)' }}>
+          {showQuickReply && (<div ref={quickReplyBoxRef} data-quick-reply-box="" data-reply-started={quickReplyStarted ? "" : undefined} data-toast-avoid="bottom" className="bg-background border-t border-border px-6 mt-auto max-sm:scroll-mb-16" style={{ paddingBlock: 'var(--density-header-py)' }}>
             {/* Team mailboxes: the note line right above the reply box. */}
             {!isDraft && !isScheduled && <TeamNoteArea messages={teamMessages} docked />}
             <div className="flex items-start" style={{ gap: 'var(--density-item-gap)' }}>
@@ -6500,13 +6596,13 @@ export function EmailViewer({
         email={bodyMention.email}
         name={[...(email?.from || []), ...(email?.to || []), ...(email?.cc || []), ...(email?.replyTo || [])]
           .find((r) => r.email.toLowerCase() === bodyMention.email.toLowerCase())?.name || undefined}
-        onViewContact={handleViewContactSidebar}
+        onViewContact={viewContact}
         onClose={() => setBodyMention(null)}
       />
     )}
 
     {/* Contact Detail Sidebar - desktop only */}
-    {contactSidebarEmail && !isMobileDevice && (
+    {contactSidebarEmail && contactsEnabled && !isMobileDevice && (
       <ContactSidebarPanel
         email={contactSidebarEmail}
         contact={sidebarContact}

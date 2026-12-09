@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { densityVarsFor, isDensity, type Density } from '@/lib/density';
 import { persist } from 'zustand/middleware';
-import { useThemeStore } from './theme-store';
+import { syncedThemePick, useThemeStore } from './theme-store';
 import { useLocaleStore } from './locale-store';
 import { usePolicyStore } from './policy-store';
 import type { SettingsPolicy, SettingRestriction } from '@/lib/admin/types';
@@ -23,6 +23,7 @@ import { isSearchDefaultScope, type SearchDefaultScope } from '@/lib/search-defa
 import { UNREAD_SECTION_SIZE, isUnreadSectionSize } from '@/lib/unread-first';
 import { DEFAULT_COMPOSE_PLACEMENT, isComposePlacement, type ComposePlacement } from '@/lib/compose-placement';
 import { EMPTY_SIGNATURE_DETAILS, sanitizeSignatureDetails, type SignatureDetails } from '@/lib/org-signature';
+import { sanitizeFavoriteFolders } from '@/lib/favorite-folders';
 import {
   ACCESSIBILITY_DEFAULTS,
   ACCESSIBILITY_KEYS,
@@ -48,6 +49,7 @@ import {
 import { PLUGIN_SYNC_FIELD } from '@/lib/plugin-sync';
 import { exportPluginSync, importPluginSync, onPluginSyncChange, setPluginSyncAccount } from '@/lib/plugin-sandbox/synced-prefs';
 import { nextStamp } from '@/lib/settings-metadata-sync';
+import { sanitizeSavedSearches, type SavedSearch } from '@/lib/jmap/search-utils';
 import { getDesktopBridge } from '@/lib/desktop/bridge';
 import { forgetSignedOutChoices, signedOutChoices } from '@/lib/signed-out-choices';
 import { isValidKeywordDefinitionId, MAX_KEYWORD_LABEL_LENGTH } from '@/lib/keyword-nesting';
@@ -283,6 +285,24 @@ function clearLocalStamps(): void {
 }
 
 const SYNC_DEBOUNCE_MS = 2000;
+
+/** The picked theme in a settings blob; null when the blob doesn't carry one. */
+function readThemePick(settings: unknown): { activeThemeId: string | null; themeChoiceMade: boolean } | null {
+  if (!isPlainRecord(settings) || typeof settings.themeChoiceMade !== 'boolean') return null;
+  const id = settings.activeThemeId;
+  return {
+    activeThemeId: typeof id === 'string' && id.length > 0 && id.length <= 200 ? id : null,
+    themeChoiceMade: settings.themeChoiceMade,
+  };
+}
+
+/**
+ * A theme picked here before the account's settings kept the pick: the
+ * server copy doesn't know it yet, and a sign-out would lose it.
+ */
+function themePickAhead(settings: unknown): boolean {
+  return readThemePick(settings) === null && syncedThemePick().themeChoiceMade;
+}
 // Browsers refuse a keepalive request body over 64 KiB.
 const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
@@ -416,6 +436,28 @@ export function registerCalendarSubscriptionSyncBridge(
 ): void {
   calendarSubscriptionSyncBridge = bridge;
   subscribe(() => onCalendarSubscriptionStoreChange?.());
+}
+
+// --- Calendar view sync bridge -----------------------------------------------
+// The calendar's view (Settings > Calendar > Default view) lives in the
+// calendar store, which imports this one, so it rides along in the synced
+// blob as `calendarView` through this bridge, as theme and locale do (#1953).
+interface CalendarViewSyncBridge {
+  get: () => string;
+  /** Shows the synced view; a value this build doesn't know is ignored. */
+  apply: (view: unknown) => void;
+}
+
+let calendarViewSyncBridge: CalendarViewSyncBridge | null = null;
+let onCalendarViewChange: (() => void) | null = null;
+
+export function registerCalendarViewSyncBridge(bridge: CalendarViewSyncBridge): void {
+  calendarViewSyncBridge = bridge;
+}
+
+/** The user picked another calendar view: it goes up with the settings. */
+export function noteCalendarViewChange(): void {
+  onCalendarViewChange?.();
 }
 
 /**
@@ -621,7 +663,7 @@ const DEVICE_LOCAL_SETTING_KEYS = new Set<string>(['proInterface']);
  * Maps keyed by account id. Every account's server copy carries one, and a
  * server load takes only the loading account's entry.
  */
-const PER_ACCOUNT_MAP_KEYS = new Set<string>(['preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities', 'allMailFolderIds', 'hiddenSharedMailAccounts', 'sharedMailAccountOrder', 'unifiedExcludedSharedAccounts', 'calendarVisibility']);
+const PER_ACCOUNT_MAP_KEYS = new Set<string>(['preferredIdentityIds', 'signatureSources', 'replyOnlyIdentities', 'allMailFolderIds', 'hiddenSharedMailAccounts', 'sharedMailAccountOrder', 'unifiedExcludedSharedAccounts', 'calendarVisibility', 'savedSearches', 'favoriteFolders']);
 
 /** A map of plugin id → boolean, whatever came in (sync, import, storage). */
 function booleanRecord(value: unknown): Record<string, boolean> {
@@ -899,7 +941,7 @@ interface SettingsState extends AccessibilitySettings {
   signatureNewMailEnabled: boolean; // Insert the signature automatically in new messages
   signatureReplyForwardEnabled: boolean; // Insert the signature automatically in replies and forwards
   signatureSeparatorEnabled: boolean; // Prefix the signature with the RFC 3676 "-- " delimiter
-  signatureDetails: SignatureDetails; // Title, department, phone, mobile for the organisation signature (lib/org-signature.ts)
+  signatureDetails: SignatureDetails; // Titles around the name, job title, department, phone, mobile for the organisation signature (lib/org-signature.ts)
   requestReadReceiptDefault: boolean; // Pre-check "request read receipt" in the composer
   requestDsnDefault: boolean; // Pre-check "delivery notification" in the composer where the server takes DSN (#1883)
   archiveAfterReply: boolean; // Archive an Inbox message once a reply to it or a forward of it is sent
@@ -1091,6 +1133,10 @@ interface SettingsState extends AccessibilitySettings {
   // Folders
   folderIcons: Record<string, string>; // mailboxId -> icon name
   folderCountModes: Record<string, FolderCountMode>; // mailboxId -> counter override (#982)
+  savedSearches: Record<string, SavedSearch[]>; // AccountEntry.id -> saved searches
+  // Favourite folders at the top of the folder list, keyed by AccountEntry.id
+  // -> the folders' sidebar ids in display order (#1965).
+  favoriteFolders: Record<string, string[]>;
 
   // Keywords (labels/tags)
   emailKeywords: KeywordDefinition[];
@@ -1123,6 +1169,10 @@ interface SettingsState extends AccessibilitySettings {
   // Hide inline images (images referenced by cid in the HTML body) from the
   // attachment list shown above the message body.
   hideInlineImageAttachments: boolean;
+
+  // Fold the quoted original of a message behind ••• even when a reply or a
+  // signature follows it; off, only a quote at the end starts folded.
+  alwaysCollapseQuotes: boolean;
 
   // Render image attachments as thumbnail cards (preview the actual image
   // contents inside the chip) instead of generic file icons.
@@ -1434,11 +1484,13 @@ const DEFAULT_SETTINGS = {
   compactSharedMailboxes: false,
   hiddenSharedMailAccounts: {} as Record<string, string[]>,
   sharedMailAccountOrder: {} as Record<string, string[]>,
+  savedSearches: {} as Record<string, SavedSearch[]>,
   unifiedExcludedSharedAccounts: {} as Record<string, string[]>,
 
   // Folders
   folderIcons: {} as Record<string, string>,
   folderCountModes: {} as Record<string, FolderCountMode>,
+  favoriteFolders: {} as Record<string, string[]>,
 
   // Keywords
   // The admin's defaults.emailKeywords replaces these for users who haven't
@@ -1485,6 +1537,7 @@ const DEFAULT_SETTINGS = {
   sharedSentRecipientSuggestions: false,
 
   hideInlineImageAttachments: true,
+  alwaysCollapseQuotes: false,
   attachmentImagePreviewsEnabled: true,
 
   // Sidebar Apps
@@ -1822,10 +1875,11 @@ export const useSettingsStore = create<SettingsState>()(
        * settings (device-only ones kept) and templates. Never pushed, since
        * sync may still point at the account the state came from.
        */
-      const resetSyncedState = (opts?: { keepCrossAccountViews?: boolean }) => {
+      const resetSyncedState = (opts?: { keepCrossAccountViews?: boolean; keepSavedSearches?: boolean }) => {
         const defaults: Record<string, unknown> = { ...DEFAULT_SETTINGS };
         for (const key of DEVICE_LOCAL_SETTING_KEYS) delete defaults[key];
         if (opts?.keepCrossAccountViews) for (const key of CROSS_ACCOUNT_VIEW_KEYS) delete defaults[key];
+        if (opts?.keepSavedSearches) delete defaults.savedSearches;
         // What the visitor set on the sign-in page stays, and counts as a
         // change made here, newer than the server copy (lib/signed-out-choices.ts).
         const keptChoices = signedOutChoices();
@@ -1837,6 +1891,9 @@ export const useSettingsStore = create<SettingsState>()(
         try {
           set(defaults as Partial<SettingsState>);
           templateSyncBridge?.applySyncedState([], {}, { merge: false });
+          // The theme the account picked is in its settings too: the sign-in
+          // page and the next account get the operator's theme.
+          useThemeStore.getState().resetThemePick();
           // A new account starts from this instance's defaults (#1248).
           applyAdminPolicyPatch();
         } finally {
@@ -1902,9 +1959,8 @@ export const useSettingsStore = create<SettingsState>()(
 
       const buildExport = (opts?: { forSync?: boolean; subscriptionOwner?: string }): string => {
         const state = get();
-        const templateSync = templateSyncBridge?.getSyncedState({
-          accountId: opts?.forSync && syncUsername && syncServerUrl ? generateAccountId(syncUsername, syncServerUrl) : undefined,
-        });
+        const accountId = opts?.forSync && syncUsername && syncServerUrl ? generateAccountId(syncUsername, syncServerUrl) : undefined;
+        const templateSync = templateSyncBridge?.getSyncedState({ accountId });
         const subscriptionSync = calendarSubscriptionSyncBridge?.getSyncedState();
         const settings = {
           fontSize: state.fontSize,
@@ -2048,6 +2104,11 @@ export const useSettingsStore = create<SettingsState>()(
           unifiedExcludedSharedAccounts: state.unifiedExcludedSharedAccounts,
           folderIcons: state.folderIcons,
           folderCountModes: state.folderCountModes,
+          // Search text can be private. Only the sync target's entry goes to its server.
+          savedSearches: accountId
+            ? { [accountId]: state.savedSearches[accountId] ?? [] }
+            : state.savedSearches,
+          favoriteFolders: state.favoriteFolders,
           emailKeywords: state.emailKeywords,
           nestedTags: state.nestedTags,
           emailKeywordsChoiceTracked: state.emailKeywordsChoiceTracked,
@@ -2059,6 +2120,7 @@ export const useSettingsStore = create<SettingsState>()(
           mentionAddsRecipientTo: state.mentionAddsRecipientTo,
           sharedSentRecipientSuggestions: state.sharedSentRecipientSuggestions,
           hideInlineImageAttachments: state.hideInlineImageAttachments,
+          alwaysCollapseQuotes: state.alwaysCollapseQuotes,
           attachmentImagePreviewsEnabled: state.attachmentImagePreviewsEnabled,
           sidebarApps: state.sidebarApps,
           keepAppsLoaded: state.keepAppsLoaded,
@@ -2078,7 +2140,10 @@ export const useSettingsStore = create<SettingsState>()(
           // Cross-store settings
           theme: useThemeStore.getState().theme,
           themeChosen: useThemeStore.getState().themeChosen,
+          // The picked theme: activeThemeId and themeChoiceMade.
+          ...syncedThemePick(),
           locale: useLocaleStore.getState().locale,
+          ...(calendarViewSyncBridge ? { calendarView: calendarViewSyncBridge.get() } : {}),
           // Omitted entirely (rather than emitted empty) if the bridge has
           // not registered, so an importing device leaves its templates alone.
           // Templates the account keeps itself are left out of a sync push;
@@ -2154,7 +2219,8 @@ export const useSettingsStore = create<SettingsState>()(
         // The choice to keep settings in sync stays: the confirm says other
         // devices change only when sync is on (settings-p2-18), and a reset
         // turning sync back on would push these defaults to all of them.
-        set({ ...DEFAULT_SETTINGS, settingsSyncDisabled: get().settingsSyncDisabled });
+        const { savedSearches, settingsSyncDisabled } = get();
+        set({ ...DEFAULT_SETTINGS, savedSearches, settingsSyncDisabled });
         // The defaults of this instance are the operator's, then the build's.
         applyAdminPolicyPatch();
         applyVisualSettings();
@@ -2294,6 +2360,11 @@ export const useSettingsStore = create<SettingsState>()(
                 if (!isPlainRecord(settings[key])) return;
                 settings[key] = sanitizeVisibilityChoices(settings[key]);
               }
+              if (key === 'savedSearches') settings[key] = sanitizeSavedSearches(settings[key]);
+              if (key === 'favoriteFolders') {
+                if (!isPlainRecord(settings[key])) return;
+                settings[key] = sanitizeFavoriteFolders(settings[key]);
+              }
               if (key === 'signatureDetails') {
                 put(key, { signatureDetails: sanitizeSignatureDetails(settings[key]) });
                 return;
@@ -2398,9 +2469,21 @@ export const useSettingsStore = create<SettingsState>()(
             takeOverStamp('theme');
             takeOverStamp('themeChosen');
           }
+          // The picked theme. A blob from before it was kept there has no
+          // themeChoiceMade and leaves the theme of this browser as it is.
+          const themePick = readThemePick(settings);
+          if (themePick && !keepsLocal('activeThemeId')) {
+            useThemeStore.getState().applySyncedThemePick(themePick);
+            takeOverStamp('activeThemeId');
+            takeOverStamp('themeChoiceMade');
+          }
           if (settings.locale && !keepsLocal('locale')) {
             useLocaleStore.getState().setLocale(settings.locale);
             takeOverStamp('locale');
+          }
+          if (settings.calendarView !== undefined && calendarViewSyncBridge && !keepsLocal('calendarView')) {
+            calendarViewSyncBridge.apply(settings.calendarView);
+            takeOverStamp('calendarView');
           }
           if (local) saveLocalStamps(local);
           // Templates live in their own store but ride along in the synced
@@ -2425,6 +2508,7 @@ export const useSettingsStore = create<SettingsState>()(
           // only a file import the user picked is an import.
           if (!opts?.serverAccountId) {
             if (settings.theme) imported.push('theme');
+            if (themePick) imported.push('activeThemeId');
             if (settings.locale) imported.push('locale');
             if (settings.templates !== undefined) imported.push('templates');
             void settingsHooks.onSettingsImport.emit({ keys: imported });
@@ -2594,7 +2678,7 @@ export const useSettingsStore = create<SettingsState>()(
         // the other account's settings or pushing them under this name.
         const failWithoutForeignState = () => {
           if (heldByOther) {
-            resetSyncedState();
+            resetSyncedState({ keepSavedSearches: true });
             writeSettingsOwner(null);
             blockedSyncAccountId = accountId;
           }
@@ -2625,17 +2709,17 @@ export const useSettingsStore = create<SettingsState>()(
             syncLog('No server settings found yet');
             // A new account starts from defaults, not from whatever the
             // previous account left in this browser (#1185).
-            if (heldByOther) resetSyncedState({ keepCrossAccountViews });
+            if (heldByOther) resetSyncedState({ keepCrossAccountViews, keepSavedSearches: true });
             writeSettingsOwner(accountId);
             forgetSignedOutChoices();
-            pushAfterLoad = localTemplatesAhead(null, accountId) || hasUnsyncedChanges();
+            pushAfterLoad = localTemplatesAhead(null, accountId) || hasUnsyncedChanges() || themePickAhead(null);
             return false;
           }
           if (settings && typeof settings === 'object') {
             // Importing merges templates and leaves keys the blob lacks as
             // they are, so another account's state would carry over into
             // this one and be pushed back to its server copy.
-            if (heldByOther) resetSyncedState({ keepCrossAccountViews });
+            if (heldByOther) resetSyncedState({ keepCrossAccountViews, keepSavedSearches: true });
             isLoadingFromServer = true;
             // Merge (not replace) per-account maps for the account being loaded,
             // so multi-account logins don't clobber each other by login order.
@@ -2648,7 +2732,7 @@ export const useSettingsStore = create<SettingsState>()(
             writeSettingsOwner(accountId);
             forgetSignedOutChoices();
             // Changes kept over the server copy go up now.
-            pushAfterLoad = localTemplatesAhead(settings, accountId) || hasUnsyncedChanges();
+            pushAfterLoad = localTemplatesAhead(settings, accountId) || hasUnsyncedChanges() || themePickAhead(settings);
             syncLog('Settings loaded from server successfully');
             void settingsHooks.onSettingsSync.emit({ direction: 'pulled' });
             // The per-account preferred sender identity (#507) is re-applied by
@@ -2745,7 +2829,9 @@ export const useSettingsStore = create<SettingsState>()(
             if (!isPlainRecord(state.sharedMailAccountOrder)) {
               state.sharedMailAccountOrder = {};
             }
+            state.favoriteFolders = sanitizeFavoriteFolders(state.favoriteFolders);
             state.calendarVisibility = sanitizeVisibilityChoices(state.calendarVisibility);
+            state.savedSearches = sanitizeSavedSearches(state.savedSearches);
             if (!isPlainRecord(state.unifiedExcludedSharedAccounts)) {
               state.unifiedExcludedSharedAccounts = {};
             }
@@ -3121,6 +3207,15 @@ if (typeof window !== 'undefined') {
     if (stampsPaused() || !state.themeChosen) return;
     if (state.theme !== prev.theme || state.themeChosen !== prev.themeChosen) markLocalChange(['theme', 'themeChosen']);
   });
+  // The theme the user picks. One the operator puts in place is no pick.
+  useThemeStore.subscribe((state, prev) => {
+    if (stampsPaused()) return;
+    const pick = syncedThemePick(state);
+    const before = syncedThemePick(prev);
+    if (pick.activeThemeId !== before.activeThemeId || pick.themeChoiceMade !== before.themeChoiceMade) {
+      markLocalChange(['activeThemeId', 'themeChoiceMade']);
+    }
+  });
   useLocaleStore.subscribe((state, prev) => {
     if (stampsPaused() || state.locale === prev.locale) return;
     markLocalChange(['locale']);
@@ -3192,6 +3287,15 @@ if (typeof window !== 'undefined') {
   // subscription itself is made by template-store when it registers the
   // template sync bridge (see registerTemplateSyncBridge).
   onTemplateStoreChange = () => {
+    if (useSettingsStore.getState().settingsSyncDisabled) return;
+    triggerSync();
+  };
+
+  // And when the user picks another calendar view (#1953). Only a pick goes
+  // up: a view a server load or an account switch puts back is no change.
+  onCalendarViewChange = () => {
+    if (stampsPaused()) return;
+    markLocalChange(['calendarView']);
     if (useSettingsStore.getState().settingsSyncDisabled) return;
     triggerSync();
   };
