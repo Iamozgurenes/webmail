@@ -7144,6 +7144,28 @@ export class JMAPClient implements IJMAPClient {
     return result.url;
   }
 
+  /** The pictures this account has uploaded for signatures, newest first. */
+  async listSignatureImages(): Promise<{ name: string; url: string; size: number }[]> {
+    const url = this.signatureImageUploadUrl();
+    if (!url) return [];
+    const response = await this.authenticatedFetch(`${url}s`, { method: 'GET' });
+    if (!response.ok) throw new SignatureImageRefusedError(response.status, 'list');
+    const result = await response.json().catch(() => null) as { images?: unknown } | null;
+    if (!Array.isArray(result?.images)) return [];
+    return result.images.flatMap((entry) => {
+      const image = entry as { name?: unknown; url?: unknown; size?: unknown };
+      if (typeof image.name !== 'string' || typeof image.url !== 'string' || !/^https:\/\//i.test(image.url)) return [];
+      return [{ name: image.name, url: image.url, size: typeof image.size === 'number' ? image.size : 0 }];
+    });
+  }
+
+  async deleteSignatureImage(name: string): Promise<void> {
+    const url = this.signatureImageUploadUrl();
+    if (!url) throw new Error('This server does not keep pictures for signatures');
+    const response = await this.authenticatedFetch(`${url}/${encodeURIComponent(name)}`, { method: 'DELETE' });
+    if (!response.ok && response.status !== 404) throw new SignatureImageRefusedError(response.status, 'delete');
+  }
+
   // Signature accepts either the legacy positional accountId string OR
   // the options bag introduced for progress / signal so existing
   // call-sites keep compiling without touching every plugin.

@@ -62,6 +62,33 @@ describe('signature pictures on the client', () => {
     await expect(client.uploadSignatureImage(file)).rejects.toBeInstanceOf(SignatureImageRefusedError);
   });
 
+  it('list the account\'s uploaded pictures, dropping any entry that is not an https address', async () => {
+    const good = 'https://jmap.example.org/signature-images/0123456789abcdef0123456789abcdef.png';
+    const { client, authenticatedFetch } = clientWithUploadUrl(
+      'https://jmap.example.org/jmap/upload/{accountId}',
+      json(200, { images: [
+        { name: 'a.png', url: good, size: 4 },
+        { name: 'b.png', url: 'http://jmap.example.org/signature-images/b.png', size: 4 },
+        { url: good },
+      ] }),
+    );
+    await expect(client.listSignatureImages()).resolves.toEqual([{ name: 'a.png', url: good, size: 4 }]);
+    expect(authenticatedFetch.mock.calls[0][0]).toBe('https://jmap.example.org/jmap/signature-images');
+  });
+
+  it('delete a picture by its name, and treat one already gone as deleted', async () => {
+    const name = '0123456789abcdef0123456789abcdef.png';
+    const gone = clientWithUploadUrl('https://jmap.example.org/jmap/upload/{accountId}', new Response(null, { status: 204 }));
+    await expect(gone.client.deleteSignatureImage(name)).resolves.toBeUndefined();
+    const [url, init] = gone.authenticatedFetch.mock.calls[0];
+    expect(url).toBe(`https://jmap.example.org/jmap/signature-image/${name}`);
+    expect(init.method).toBe('DELETE');
+    const missing = clientWithUploadUrl('https://jmap.example.org/jmap/upload/{accountId}', json(404, { error: 'not found' }));
+    await expect(missing.client.deleteSignatureImage(name)).resolves.toBeUndefined();
+    const broken = clientWithUploadUrl('https://jmap.example.org/jmap/upload/{accountId}', new Response(null, { status: 500 }));
+    await expect(broken.client.deleteSignatureImage(name)).rejects.toBeInstanceOf(SignatureImageRefusedError);
+  });
+
   it('refuse to try on a server that has no such address', async () => {
     const { client, authenticatedFetch } = clientWithUploadUrl('https://mail.example.com/upload/{accountId}');
     await expect(client.uploadSignatureImage(file)).rejects.toThrow(/does not keep pictures/);

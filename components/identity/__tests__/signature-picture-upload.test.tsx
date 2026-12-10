@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { SignatureEditor } from '../signature-editor';
@@ -90,6 +90,69 @@ describe('the Picture dialog of a signature', () => {
     await act(async () => { fireEvent.change(screen.getByTestId('picture-file'), { target: { files: [png()] } }); });
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect((screen.getByLabelText('address') as HTMLInputElement).value).toBe('');
+  });
+
+  describe('the pictures uploaded before', () => {
+    const second = 'https://jmap.example.org/signature-images/fedcba9876543210fedcba9876543210.png';
+    const entries = () => [
+      { name: '0123456789abcdef0123456789abcdef.png', url: PROXY_ADDRESS, size: 10 },
+      { name: 'fedcba9876543210fedcba9876543210.png', url: second, size: 20 },
+    ];
+    const library = (extra: Record<string, unknown> = {}) => ({
+      supportsSignatureImages: () => true,
+      uploadSignatureImage: vi.fn(),
+      listSignatureImages: vi.fn().mockResolvedValue(entries()),
+      deleteSignatureImage: vi.fn().mockResolvedValue(undefined),
+      ...extra,
+    });
+
+    it('are shown, and picking one fills the address', async () => {
+      withClient(library());
+      await openPictureDialog();
+      const list = await screen.findByTestId('picture-library');
+      const buttons = Array.from(list.querySelectorAll('button[aria-pressed]'));
+      expect(buttons).toHaveLength(2);
+      fireEvent.click(buttons[1]);
+      expect((screen.getByLabelText('address') as HTMLInputElement).value).toBe(second);
+    });
+
+    it('are not shown on a client that cannot list them', async () => {
+      withClient({ supportsSignatureImages: () => true, uploadSignatureImage: vi.fn() });
+      await openPictureDialog();
+      expect(screen.queryByTestId('picture-library')).toBeNull();
+    });
+
+    it('can be deleted, after a confirmation that says old emails lose the picture', async () => {
+      const client = library();
+      withClient(client);
+      await openPictureDialog();
+      const list = await screen.findByTestId('picture-library');
+      fireEvent.click(list.querySelectorAll('button[aria-label="library_delete"]')[0]);
+      expect(screen.getByText('library_delete_warning')).toBeInTheDocument();
+      expect(client.deleteSignatureImage).not.toHaveBeenCalled();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'library_delete_confirm' })); });
+      await waitFor(() => expect(client.deleteSignatureImage).toHaveBeenCalledWith('0123456789abcdef0123456789abcdef.png'));
+      await waitFor(() => expect(screen.getByTestId('picture-library').querySelectorAll('li')).toHaveLength(1));
+    });
+
+    it('keep the picture when the deletion is cancelled', async () => {
+      const client = library();
+      withClient(client);
+      await openPictureDialog();
+      const list = await screen.findByTestId('picture-library');
+      fireEvent.click(list.querySelectorAll('button[aria-label="library_delete"]')[0]);
+      const confirmation = screen.getByRole('group', { name: 'library_delete_confirm' });
+      fireEvent.click(within(confirmation).getByRole('button', { name: 'cancel' }));
+      expect(screen.queryByText('library_delete_warning')).toBeNull();
+      expect(client.deleteSignatureImage).not.toHaveBeenCalled();
+      expect(screen.getByTestId('picture-library').querySelectorAll('li')).toHaveLength(2);
+    });
+
+    it('say so when the list cannot be loaded', async () => {
+      withClient(library({ listSignatureImages: vi.fn().mockRejectedValue(new Error('network')) }));
+      await openPictureDialog();
+      expect(await screen.findByRole('alert')).toHaveTextContent('library_load_failed');
+    });
   });
 
   it('says so when the upload fails for another reason', async () => {

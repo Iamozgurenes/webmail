@@ -616,6 +616,9 @@ export interface IJMAPClient {
   supportsSignatureImages?(): boolean;
   /** Uploads a picture for a signature and returns the https address it is served at. */
   uploadSignatureImage?(file: File): Promise<string>;
+  /** The pictures already uploaded for signatures, newest first. */
+  listSignatureImages?(): Promise<{ name: string; url: string; size: number }[]>;
+  deleteSignatureImage?(name: string): Promise<void>;
   getBlobDownloadUrl(blobId: string, name?: string, type?: string, accountId?: string): string;
   fetchBlob(blobId: string, name?: string, type?: string, accountId?: string): Promise<Blob>;
   fetchBlobAsObjectUrl(blobId: string, name?: string, type?: string, accountId?: string): Promise<string>;

@@ -8211,7 +8211,15 @@
       "upload_failed": "The picture could not be uploaded.",
       "upload_failed_type": "Choose a PNG, JPEG, GIF or WebP picture.",
       "upload_failed_large": "The picture is larger than 2 MB.",
-      "upload_failed_quota": "You have uploaded the most pictures allowed (20)."
+      "upload_failed_quota": "You have uploaded the most pictures allowed (20).",
+      "library": "Your uploaded pictures",
+      "library_empty": "You haven't uploaded any pictures yet.",
+      "library_load_failed": "Your pictures couldn't be loaded.",
+      "library_delete": "Delete this picture",
+      "library_delete_confirm": "Delete it?",
+      "library_delete_warning": "It will no longer show in emails you already sent.",
+      "library_delete_failed": "The picture couldn't be deleted.",
+      "library_use": "Use this picture"
     },
     "sign_in_page": {
       "open_app": "Відкрити Bulwark",

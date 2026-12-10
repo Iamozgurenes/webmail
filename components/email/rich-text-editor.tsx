@@ -39,7 +39,7 @@ import { mentionSuggestions, type MentionCandidate, type MentionContact } from "
 import { cn } from "@/lib/utils";
 import { getMarkRange } from "@tiptap/core";
 import { LinkDialog, withLinkScheme } from "@/components/email/link-dialog";
-import { ImageUrlDialog } from "@/components/email/image-url-dialog";
+import { ImageUrlDialog, type PictureLibrary } from "@/components/email/image-url-dialog";
 import { ImageAltDialog } from "@/components/email/image-alt-dialog";
 
 export { withLinkScheme };
@@ -208,6 +208,8 @@ interface RichTextEditorProps {
    * https address it is served at, so the Picture dialog can offer a file as well.
    */
   pictureUpload?: (file: File) => Promise<string>;
+  /** The pictures already uploaded, to pick from or delete in the Picture dialog. */
+  pictureLibrary?: PictureLibrary;
   /** The editing area's accessible name ("Message"). */
   ariaLabel?: string;
   /** The body failed validation: exposed as aria-invalid on the editing area. */
@@ -532,6 +534,7 @@ export function RichTextEditor({
   onImageUpload,
   pictureFromWeb = false,
   pictureUpload,
+  pictureLibrary,
   placeholder,
   className,
   hasError,
@@ -1793,6 +1796,7 @@ export function RichTextEditor({
         <ImageUrlDialog
           isOpen={pictureDialog}
           upload={pictureUpload}
+          library={pictureLibrary}
           onClose={() => setPictureDialog(false)}
           onSubmit={({ src, alt }) => {
             editor.chain().focus().insertContent({ type: "image", attrs: { src, alt: alt || null } }).run();

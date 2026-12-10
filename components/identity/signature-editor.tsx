@@ -69,6 +69,12 @@ export function SignatureEditor({ html, text, plainOnly, disabled, onChange, not
   const pictureUpload = client?.supportsSignatureImages?.() && client.uploadSignatureImage
     ? (file: File) => client.uploadSignatureImage!(file)
     : undefined;
+  const pictureLibrary = pictureUpload && client?.listSignatureImages && client.deleteSignatureImage
+    ? {
+        list: () => client.listSignatureImages!(),
+        remove: (name: string) => client.deleteSignatureImage!(name),
+      }
+    : undefined;
   const [source, setSource] = useState(false);
   const labelId = useId();
   const sizeId = useId();
@@ -152,6 +158,7 @@ export function SignatureEditor({ html, text, plainOnly, disabled, onChange, not
             toolbar="short"
             pictureFromWeb
             pictureUpload={pictureUpload}
+            pictureLibrary={pictureLibrary}
             ariaLabel={t('signature_label')}
             ariaInvalid={tooLong}
             ariaDescribedBy={sizeShown ? sizeId : undefined}
