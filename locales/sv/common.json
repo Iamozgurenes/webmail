@@ -8232,7 +8232,7 @@
       "library_load_failed": "Your pictures couldn't be loaded.",
       "library_delete": "Delete this picture",
       "library_delete_confirm": "Delete it?",
-      "library_delete_warning": "It will no longer show in emails you already sent.",
+      "library_delete_warning": "It is also removed from your signatures, and no longer shows in emails you already sent.",
       "library_delete_failed": "The picture couldn't be deleted.",
       "library_use": "Use this picture"
     },

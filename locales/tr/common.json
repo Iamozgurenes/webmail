@@ -8217,7 +8217,7 @@
       "library_load_failed": "Resimlerin yüklenemedi.",
       "library_delete": "Bu resmi sil",
       "library_delete_confirm": "Silinsin mi?",
-      "library_delete_warning": "Daha önce gönderdiğin e-postalarda artık görünmez.",
+      "library_delete_warning": "İmzalarından da çıkarılır ve daha önce gönderdiğin e-postalarda görünmez.",
       "library_delete_failed": "Resim silinemedi.",
       "library_use": "Bu resmi kullan"
     },

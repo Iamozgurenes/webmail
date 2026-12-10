@@ -6,6 +6,7 @@ import { RichTextEditor } from '@/components/email/rich-text-editor';
 import { sanitizeSignatureHtml, sanitizeSignatureHtmlForDisplay } from '@/lib/email-sanitization';
 import { htmlToPlainText } from '@/lib/html-to-text';
 import { textToParagraphHtml } from '@/lib/text-to-paragraph-html';
+import { removePictureFromSignatures, signatureHasPicture, signatureWithoutPicture } from '@/lib/signature-picture';
 import { useAuthStore } from '@/stores/auth-store';
 import { useSettingsStore } from '@/stores/settings-store';
 import { cn } from '@/lib/utils';
@@ -69,10 +70,16 @@ export function SignatureEditor({ html, text, plainOnly, disabled, onChange, not
   const pictureUpload = client?.supportsSignatureImages?.() && client.uploadSignatureImage
     ? (file: File) => client.uploadSignatureImage!(file)
     : undefined;
+  // Deleting a picture takes it out of every signature first, then off the server.
   const pictureLibrary = pictureUpload && client?.listSignatureImages && client.deleteSignatureImage
     ? {
         list: () => client.listSignatureImages!(),
-        remove: (name: string) => client.deleteSignatureImage!(name),
+        remove: async (name: string) => {
+          await removePictureFromSignatures(client, name);
+          await client.deleteSignatureImage!(name);
+          // The signature open in this editor, which may not be saved yet.
+          if (signatureHasPicture(html, name)) editHtml(signatureWithoutPicture(html, name));
+        },
       }
     : undefined;
   const [source, setSource] = useState(false);
