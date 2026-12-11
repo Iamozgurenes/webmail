@@ -79,6 +79,16 @@ export async function GET(request: NextRequest) {
       // the policy again. The admin's theme for the sign-in page comes along
       // (#1846): without it, a browser that never signed in shows the stock colours.
       const signInTheme = await signInThemeFor(policy).catch(() => undefined);
+      // Fork: with the Legacy Proxy's cookie sessions this server can't tell
+      // who is signed in, so there is no fuller policy to wait for. Marking
+      // this one as partial kept remote pictures blocked for good: "Load
+      // images" did nothing. Restrictions (an external content lock) are in
+      // this answer; only per-scope rules aren't, so with scopes the browser
+      // keeps waiting.
+      const nothingMoreToCome = configManager.get<boolean>('legacyProxyCookieAuth', false)
+        && (policy.scopes ?? []).length === 0;
+      const headers: Record<string, string> = { 'Cache-Control': 'no-store' };
+      if (!nothingMoreToCome) headers[POLICY_SCOPE_HEADER] = 'public';
       return NextResponse.json(
         {
           ...policy,
@@ -100,7 +110,7 @@ export async function GET(request: NextRequest) {
           directorySameDomainOnly: false,
           directoryHiddenLocalparts: [],
         },
-        { headers: { 'Cache-Control': 'no-store', [POLICY_SCOPE_HEADER]: 'public' } },
+        { headers },
       );
     }
     // Users get only the scopes for their own domains, so on an instance

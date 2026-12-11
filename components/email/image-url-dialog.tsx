@@ -221,7 +221,7 @@ export function ImageUrlDialog({ isOpen, onClose, onSubmit, upload, library }: {
                       </div>
                       {confirming === picture.name && (
                         <div className="space-y-1" role="group" aria-label={t("library_delete_confirm")}>
-                          <p className="text-[11px] leading-tight text-muted-foreground">{t("library_delete_warning")}</p>
+                          <p className="text-xs leading-tight text-muted-foreground">{t("library_delete_warning")}</p>
                           <div className="flex gap-1">
                             <Button
                               type="button"
